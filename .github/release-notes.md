@@ -1,13 +1,11 @@
 A tiny Windows Phone style launcher for Android.
 
 ### New in this version
-- AI Mode chat history: every conversation is saved and resumable, with a clean history drawer and long-press delete.
-- Model selection inside AI Mode for your Claude or Antigravity subscription, plus a refreshed chat UI with formatted replies and starter prompts.
-- Lumo AI now runs as its own app in Android's Recent Apps switcher so switching between apps and AI chat is effortless.
-- New update notifications: Lumo notifies you when a new version is out — tap to download and install in one step.
-- Simpler 2-step onboarding with live theme picking, a short 3-step Start tour, grouped settings, and step-by-step permission guides (including Android 13+ restricted-setting help).
-- Holding an app in search now hides the keyboard so pin / app info / uninstall options are always visible.
-- 23 bug fixes across app list prewarming, updater reliability, reminders scheduling, Termux bridge streaming, and light theme polish.
+- Dedicated Updates screen in Settings with live changelog, APK size, download progress bar, and one-tap update notification toggle.
+- Fixed AI Mode crash on launch and kept Claude & Antigravity ready instantly across restarts without falsely asking to reinstall.
+- Faster AI status checks with cached Antigravity subscription models and a quick setup button inside Chat.
+- Reliable update notifications with changelog preview that open straight to the Updates screen.
+- Lumo AI now appears with its own icon and label in Android's Recent Apps switcher.
 
 ### Install
 1. Download `lumo-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.

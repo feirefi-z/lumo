@@ -45,6 +45,7 @@ import com.krnl.launcher.ui.lumia.CoachView
 import com.krnl.launcher.ui.lumia.LumoPerms
 import com.krnl.launcher.ui.lumia.PermissionGuideView
 import com.krnl.launcher.ui.lumia.PermissionsOverlayView
+import com.krnl.launcher.ui.lumia.UpdateOverlayView
 import com.krnl.launcher.ui.lumia.WelcomeView
 import com.krnl.launcher.ui.lumia.ContextMenuView
 import com.krnl.launcher.ui.lumia.Glyph
@@ -88,6 +89,7 @@ class MainActivity : Activity() {
     private var welcomeOverlay: WelcomeView? = null
     private var permissionsOverlay: PermissionsOverlayView? = null
     private var permGuideOverlay: PermissionGuideView? = null
+    private var updateOverlay: UpdateOverlayView? = null
     private var coachOverlay: CoachView? = null
     private lateinit var hub: AiHub
     private lateinit var updater: Updater
@@ -388,22 +390,27 @@ class MainActivity : Activity() {
 
     private fun updateLabel(): String = when (val st = updater.state) {
         is Updater.State.Checking -> "checking..."
-        is Updater.State.Available -> "v${st.version} is out, tap to update"
+        is Updater.State.Available -> "v${st.version} is out, tap to see what's new"
         is Updater.State.Downloading -> "downloading v${st.version}, ${st.percent}%"
         is Updater.State.NeedsPermission -> "allow lumo to install updates, then come back"
         is Updater.State.Installing -> "installing..."
-        is Updater.State.Failed -> "${st.message}, tap to try again"
+        is Updater.State.Failed -> "${st.message}, tap to open"
         is Updater.State.Latest -> "v${updater.current}, up to date"
         is Updater.State.Idle -> "v${updater.current}, tap to check"
     }
 
+    private fun updateBanner(): String? = updater.latestInfo?.let {
+        "Lumo v${it.version} is out · tap to see what's new"
+    }
+
     private fun onUpdateState(st: Updater.State) {
         settingsOverlay?.refreshLabels()
+        updateOverlay?.update(st, metro)
         if (st is Updater.State.Available) {
             val prefs = getSharedPreferences(UI_PREFS, MODE_PRIVATE)
             if (prefs.getString(UPDATE_TOLD, null) != st.version) {
                 prefs.edit().putString(UPDATE_TOLD, st.version).apply()
-                showToast("lumo v${st.version} is out, update it in settings")
+                showToast("lumo v${st.version} is out — open settings to update")
             }
         }
     }
@@ -454,6 +461,7 @@ class MainActivity : Activity() {
             aiSetupOverlay?.setInsets(top, bottom)
             welcomeOverlay?.setInsets(top, bottom)
             permissionsOverlay?.setInsets(top, bottom)
+            updateOverlay?.setInsets(top, bottom)
             coachOverlay?.setInsets(top, bottom)
         } else {
             layoutBars(force = false)
@@ -477,6 +485,7 @@ class MainActivity : Activity() {
             appListView.setTheme(metro)
             welcomeOverlay?.setTheme(metro)
             permissionsOverlay?.setTheme(metro)
+            updateOverlay?.update(updater.state, metro)
             coachOverlay?.setTheme(metro)
             applySystemBarAppearance(metro.light)
             if (lastBgApplied != metro.bg) {
@@ -530,7 +539,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncPagerScrollEnabled() {
-        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && welcomeOverlay == null && permissionsOverlay == null && permGuideOverlay == null && coachOverlay == null && moreFor == null
+        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && welcomeOverlay == null && permissionsOverlay == null && permGuideOverlay == null && updateOverlay == null && coachOverlay == null && moreFor == null
     }
 
     private fun setEditKeyState(key: String?) {
@@ -762,7 +771,8 @@ class MainActivity : Activity() {
             barLabel = ::barLabel,
             onBarMode = ::cycleBarMode,
             updateLabel = ::updateLabel,
-            onUpdate = { updater.update() },
+            updateBanner = ::updateBanner,
+            onUpdate = { openUpdate() },
             onPermissions = { openPermissions() },
             onGuide = {
                 closeSettings(immediate = true)
@@ -843,10 +853,42 @@ class MainActivity : Activity() {
         AiChatActivity.launch(this, agent, threadId)
     }
 
+    private fun openUpdate() {
+        if (updateOverlay != null) {
+            updateOverlay?.refresh()
+            return
+        }
+        setEditKeyState(null)
+        val view = UpdateOverlayView(
+            this, fonts, metro, updater, topInsetPx, systemBottomPx,
+            onAllowNotify = { askPerm(LumoPerms.NOTIFY) }
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        updateOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
+        view.animate().alpha(1f).translationX(0f).setDuration(300L).setInterpolator(MetroEase).start()
+        if (updater.state is Updater.State.Idle ||
+            updater.state is Updater.State.Failed ||
+            (updater.state is Updater.State.Available && updater.latestInfo?.notes.isNullOrBlank())
+        ) {
+            updater.check()
+        }
+    }
+
+    private fun closeUpdate(immediate: Boolean = false) {
+        val view = updateOverlay ?: return
+        updateOverlay = null
+        syncPagerScrollEnabled()
+        slideOut(view, immediate)
+    }
+
     private fun handleUpdateIntent() {
         closeAllOverlays()
-        openSettings()
-        updater.update()
+        openUpdate()
     }
 
     private fun slideOut(view: View, immediate: Boolean) {
@@ -869,6 +911,8 @@ class MainActivity : Activity() {
         if (requestCode == REQ_NOTIFY) {
             welcomeOverlay?.refreshPerms()
             permissionsOverlay?.refreshPerms()
+            updateOverlay?.refresh()
+            updater.recheckNotification()
         }
     }
 
@@ -1158,6 +1202,7 @@ class MainActivity : Activity() {
             }
         }
         closePermissionGuide()
+        closeUpdate(immediate = true)
         closePermissions(immediate = true)
         closeMoreMenu()
         closeSettings(immediate = true)
@@ -1178,6 +1223,7 @@ class MainActivity : Activity() {
                 }
             }
             moreFor != null -> closeMoreMenu()
+            updateOverlay != null -> closeUpdate()
             permissionsOverlay != null -> closePermissions()
             pickingAccent -> {
                 pickingAccent = false
@@ -1245,6 +1291,7 @@ class MainActivity : Activity() {
         if (aiSetupOverlay != null) hub.refresh()
         welcomeOverlay?.refreshPerms()
         permissionsOverlay?.refreshPerms()
+        updateOverlay?.refresh()
         updater.onResume()
         updater.checkIfDue()
     }

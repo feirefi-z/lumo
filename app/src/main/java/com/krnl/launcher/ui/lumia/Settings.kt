@@ -35,12 +35,15 @@ class SettingsOverlayView(
     private val barLabel: () -> String,
     private val onBarMode: () -> Unit,
     private val updateLabel: () -> String,
+    private val updateBanner: () -> String?,
     private val onUpdate: () -> Unit,
     private val onPermissions: () -> Unit,
     private val onGuide: () -> Unit
 ) : FrameLayout(context) {
 
     private var picking = false
+    private var bannerBox: LinearLayout? = null
+    private var bannerSub: TextView? = null
     private var bgSub: TextView? = null
     private var accentSub: TextView? = null
     private var appColorsState: TextView? = null
@@ -114,6 +117,41 @@ class SettingsOverlayView(
             includeFontPadding = false
         })
 
+        val bBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(metro.accent)
+                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.65f)
+            }
+            val p = fonts.dpi(14f)
+            setPadding(p, p, p, p)
+            isClickable = true
+            attachTilt()
+            setOnClickListener { onUpdate() }
+        }
+        bBox.addView(TextView(context).apply {
+            text = "UPDATE AVAILABLE"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(WHITE_70)
+        })
+        val bSub = TextView(context).apply {
+            typeface = fonts.semilight
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextColor(Color.WHITE)
+            includeFontPadding = false
+            setPadding(0, fonts.dpi(2f), 0, 0)
+        }
+        bBox.addView(bSub)
+        bannerBox = bBox
+        bannerSub = bSub
+        val bannerText = updateBanner()
+        bBox.visibility = if (bannerText != null) View.VISIBLE else View.GONE
+        if (bannerText != null) bSub.text = bannerText
+        col.addView(bBox, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = fonts.dpi(10f)
+        })
+
         addSection(col, "APPEARANCE")
         bgSub = addItem(col, "background", if (prefs.light) "light" else "dark", false) { onLight(!prefs.light) }
         accentSub = addItem(col, "accent colour", prefs.accent, true) { onPicking(true) }
@@ -180,6 +218,9 @@ class SettingsOverlayView(
         upiSub?.let { it.text = upiLabel() }
         barSub?.let { it.text = barLabel() }
         updSub?.let { it.text = updateLabel() }
+        val bannerText = updateBanner()
+        bannerBox?.visibility = if (bannerText != null) View.VISIBLE else View.GONE
+        if (bannerText != null) bannerSub?.text = bannerText
         appColorsState?.text = if (prefs.appColors) "On" else "Off"
         appColorsSwitch?.setChecked(prefs.appColors, animate = true)
         roundedState?.text = if (prefs.rounded) "On" else "Off"

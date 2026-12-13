@@ -266,9 +266,25 @@ class AiHub private constructor(private val app: Context) {
         }
         val agents = AGENTS.map { (id, name) ->
             val cachedList = prefs.getString(K_MODELS_LIST + id, null)
-            AgentInfo(id, name, models = ChatHistoryCodec.parseModelList(id, cachedList))
+            AgentInfo(
+                id = id,
+                name = name,
+                installed = prefs.getBoolean(K_INST + id, false),
+                version = prefs.getString(K_VER + id, null).orEmpty(),
+                signedIn = prefs.getBoolean(K_AUTH + id, false),
+                models = ChatHistoryCodec.parseModelList(id, cachedList)
+            )
         }
+        val termux = Termux.installed(app)
+        val permitted = termux && Termux.permitted(app)
+        val linked = permitted && prefs.getBoolean(K_LINKED, false)
+        val prepared = linked && prefs.getBoolean(K_PREPARED, false)
         return AiState(
+            termux = termux,
+            permitted = permitted,
+            linked = linked,
+            prepared = prepared,
+            control = PhoneControlService.active,
             agents = agents,
             threads = threads,
             activeThreads = active,
@@ -312,6 +328,7 @@ class AiHub private constructor(private val app: Context) {
         state.update { it.copy(checking = true) }
         Termux.run(app, Termux.BASH, listOf("-c", "echo LUMO_OK"), timeoutMs = 8_000L) { r ->
             if (r.stdout.contains("LUMO_OK")) {
+                prefs.edit().putBoolean(K_LINKED, true).apply()
                 state.update { it.copy(linked = true, needsPaste = false, checking = false) }
                 if (force || !scriptsCurrent()) prepare() else status()
             } else {
@@ -327,7 +344,7 @@ class AiHub private constructor(private val app: Context) {
         state.update { it.copy(preparing = true, note = "") }
         Termux.run(app, Termux.BASH, listOf("-s"), stdin = script, label = "lumo setup", timeoutMs = 300_000L) { r ->
             if (r.stdout.contains("LUMO_READY")) {
-                prefs.edit().putInt(K_PUSHED, script.hashCode()).apply()
+                prefs.edit().putInt(K_PUSHED, script.hashCode()).putBoolean(K_PREPARED, true).apply()
                 state.update { it.copy(preparing = false, prepared = true) }
                 status()
             } else {
@@ -345,27 +362,40 @@ class AiHub private constructor(private val app: Context) {
                 val i = line.indexOf('=')
                 if (i > 0) kv[line.substring(0, i).trim()] = line.substring(i + 1).trim()
             }
-            if (r.error != null && kv.isEmpty()) {
-                state.update { it.copy(checking = false, prepared = false, note = r.error) }
-                prefs.edit().putInt(K_PUSHED, 0).apply()
+            if ((r.error != null || r.exitCode != 0) && kv.isEmpty()) {
+                state.update { it.copy(checking = false, note = r.error ?: r.stderr.take(160)) }
+                if (r.exitCode == 127 || r.stderr.contains("No such file")) {
+                    prefs.edit().putInt(K_PUSHED, 0).putBoolean(K_PREPARED, false).apply()
+                    state.update { it.copy(prepared = false) }
+                }
                 return@script
             }
             val edit = prefs.edit()
+            val readyNow = kv["control_ready"] == "1"
+            edit.putBoolean(K_PREPARED, readyNow)
             for ((id, _) in AGENTS) {
                 val rawModels = kv["${id}_models"]
                 if (!rawModels.isNullOrBlank()) edit.putString(K_MODELS_LIST + id, rawModels)
+                if ("${id}_installed" in kv) {
+                    val inst = kv["${id}_installed"] == "1"
+                    edit.putBoolean(K_INST + id, inst)
+                    edit.putString(K_VER + id, kv["${id}_version"].orEmpty())
+                    edit.putBoolean(K_AUTH + id, kv["${id}_auth"] == "1")
+                }
             }
             edit.apply()
             state.update { s ->
                 s.copy(
                     checking = false,
-                    prepared = kv["control_ready"] == "1",
+                    prepared = readyNow,
+                    note = "",
                     agents = s.agents.map { a ->
                         val rawModels = kv["${a.id}_models"] ?: prefs.getString(K_MODELS_LIST + a.id, null)
+                        val hasKey = "${a.id}_installed" in kv
                         a.copy(
-                            installed = kv["${a.id}_installed"] == "1",
-                            version = kv["${a.id}_version"].orEmpty(),
-                            signedIn = kv["${a.id}_auth"] == "1",
+                            installed = if (hasKey) kv["${a.id}_installed"] == "1" else a.installed,
+                            version = if (hasKey) kv["${a.id}_version"].orEmpty() else a.version,
+                            signedIn = if (hasKey) kv["${a.id}_auth"] == "1" else a.signedIn,
                             models = ChatHistoryCodec.parseModelList(a.id, rawModels)
                         )
                     }
@@ -753,6 +783,11 @@ class AiHub private constructor(private val app: Context) {
         private const val K_ACTIVE = "active_"
         private const val K_MODEL = "model_"
         private const val K_MODELS_LIST = "models_list_"
+        private const val K_INST = "inst_"
+        private const val K_VER = "ver_"
+        private const val K_AUTH = "auth_"
+        private const val K_LINKED = "linked"
+        private const val K_PREPARED = "prepared"
         private const val K_LAST = "last_agent"
         private const val K_ASK = "ask_risky"
         private const val CHANNEL = "assistant"

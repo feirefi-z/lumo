@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -16,10 +17,18 @@ import android.os.Looper
 import android.provider.Settings
 import com.krnl.launcher.MainActivity
 import com.krnl.launcher.R
+import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ExecutorService
+
+data class ReleaseInfo(
+    val version: String,
+    val url: String,
+    val notes: String = "",
+    val sizeBytes: Long = 0L
+)
 
 class Updater(context: Context, private val executor: ExecutorService) {
 
@@ -27,7 +36,10 @@ class Updater(context: Context, private val executor: ExecutorService) {
         data object Idle : State
         data object Checking : State
         data object Latest : State
-        data class Available(val version: String, val url: String) : State
+        data class Available(val info: ReleaseInfo) : State {
+            val version: String get() = info.version
+            val url: String get() = info.url
+        }
         data class Downloading(val version: String, val percent: Int) : State
         data object NeedsPermission : State
         data object Installing : State
@@ -48,6 +60,23 @@ class Updater(context: Context, private val executor: ExecutorService) {
     val current: String = runCatching {
         app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty().substringBefore('-')
     }.getOrDefault("")
+
+    val latestInfo: ReleaseInfo?
+        get() {
+            val s = state
+            if (s is State.Available) return s.info
+            val known = prefs.getString(KNOWN_VERSION, null) ?: return null
+            val url = prefs.getString(KNOWN_URL, null) ?: return null
+            if (!newer(known, current)) return null
+            return ReleaseInfo(
+                version = known,
+                url = url,
+                notes = prefs.getString(KNOWN_NOTES, null).orEmpty(),
+                sizeBytes = prefs.getLong(KNOWN_SIZE, 0L)
+            )
+        }
+
+    val hasUpdate: Boolean get() = latestInfo != null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
@@ -81,7 +110,16 @@ class Updater(context: Context, private val executor: ExecutorService) {
         }
         val known = prefs.getString(KNOWN_VERSION, null)
         val knownUrl = prefs.getString(KNOWN_URL, null)
-        if (known != null && knownUrl != null && newer(known, current)) state = State.Available(known, knownUrl)
+        if (known != null && knownUrl != null && newer(known, current)) {
+            state = State.Available(
+                ReleaseInfo(
+                    version = known,
+                    url = knownUrl,
+                    notes = prefs.getString(KNOWN_NOTES, null).orEmpty(),
+                    sizeBytes = prefs.getLong(KNOWN_SIZE, 0L)
+                )
+            )
+        }
     }
 
     fun observe(listener: (State) -> Unit): () -> Unit {
@@ -101,6 +139,10 @@ class Updater(context: Context, private val executor: ExecutorService) {
         if (now - last > CHECK_EVERY_MS && now - lastAttemptMs > RETRY_BACKOFF_MS) check()
     }
 
+    fun recheckNotification() {
+        latestInfo?.let { notifyAvailable(it) }
+    }
+
     fun check() {
         if (state is State.Checking || state is State.Downloading || state is State.Installing) return
         lastAttemptMs = System.currentTimeMillis()
@@ -111,10 +153,15 @@ class Updater(context: Context, private val executor: ExecutorService) {
             val rel = result.getOrNull()
             when {
                 result.isFailure -> set(State.Failed(if (result.exceptionOrNull() is java.net.UnknownHostException) "no internet for lumo" else "couldn't reach github"))
-                rel != null && newer(rel.first, current) -> {
-                    prefs.edit().putString(KNOWN_VERSION, rel.first).putString(KNOWN_URL, rel.second).apply()
-                    notifyAvailable(rel.first)
-                    set(State.Available(rel.first, rel.second))
+                rel != null && newer(rel.version, current) -> {
+                    prefs.edit()
+                        .putString(KNOWN_VERSION, rel.version)
+                        .putString(KNOWN_URL, rel.url)
+                        .putString(KNOWN_NOTES, rel.notes)
+                        .putLong(KNOWN_SIZE, rel.sizeBytes)
+                        .apply()
+                    notifyAvailable(rel)
+                    set(State.Available(rel))
                 }
                 else -> {
                     cancelNotification()
@@ -130,13 +177,15 @@ class Updater(context: Context, private val executor: ExecutorService) {
             installPending()
             return
         }
-        if (s !is State.Available) {
+        val info = (s as? State.Available)?.info ?: latestInfo
+        if (info == null) {
             check()
             return
         }
-        set(State.Downloading(s.version, 0))
+        if (s is State.Downloading || s is State.Installing) return
+        set(State.Downloading(info.version, 0))
         executor.execute {
-            val file = runCatching { download(s.version, s.url) }.getOrNull()
+            val file = runCatching { download(info.version, info.url) }.getOrNull()
             if (file == null) {
                 set(State.Failed("download failed"))
             } else {
@@ -150,7 +199,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
         if (state is State.NeedsPermission && canInstall()) installPending()
     }
 
-    private fun canInstall(): Boolean =
+    fun canInstall(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || app.packageManager.canRequestPackageInstalls()
 
     private fun installPending() {
@@ -198,12 +247,48 @@ class Updater(context: Context, private val executor: ExecutorService) {
     }
 
     private fun recheckAvailable() {
-        val known = prefs.getString(KNOWN_VERSION, null)
-        val url = prefs.getString(KNOWN_URL, null)
-        set(if (known != null && url != null && newer(known, current)) State.Available(known, url) else State.Idle)
+        val info = latestInfo
+        set(if (info != null) State.Available(info) else State.Idle)
     }
 
-    private fun fetchLatest(): Pair<String, String>? {
+    private fun fetchLatest(): ReleaseInfo? =
+        runCatching { fetchFromApi() }.getOrNull() ?: fetchFromRedirect()
+
+    private fun fetchFromApi(): ReleaseInfo? {
+        val conn = URL(API_LATEST).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        conn.setRequestProperty("User-Agent", "lumo-launcher")
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        try {
+            if (conn.responseCode != 200) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val tag = json.optString("tag_name").trim()
+            if (tag.isEmpty()) return null
+            val notes = json.optString("body").trim()
+            var apkUrl = "$DOWNLOAD/$tag/lumo-$tag.apk"
+            var size = 0L
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    val name = a.optString("name")
+                    if (name.endsWith(".apk")) {
+                        val u = a.optString("browser_download_url")
+                        if (u.isNotBlank()) apkUrl = u
+                        size = a.optLong("size", 0L)
+                        break
+                    }
+                }
+            }
+            return ReleaseInfo(tag.removePrefix("v"), apkUrl, notes, size)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchFromRedirect(): ReleaseInfo? {
         val conn = URL(LATEST).openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 10_000
@@ -215,7 +300,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
             val location = conn.getHeaderField("Location") ?: return null
             val tag = location.substringAfterLast("/tag/", "").substringBefore('?')
             if (tag.isEmpty()) return null
-            return tag.removePrefix("v") to "$DOWNLOAD/$tag/lumo-$tag.apk"
+            return ReleaseInfo(tag.removePrefix("v"), "$DOWNLOAD/$tag/lumo-$tag.apk")
         } finally {
             conn.disconnect()
         }
@@ -258,9 +343,17 @@ class Updater(context: Context, private val executor: ExecutorService) {
         return out
     }
 
-    private fun notifyAvailable(version: String) {
-        if (prefs.getString(NOTIFIED_VERSION, null) == version) return
+    private fun canNotify(nm: NotificationManager): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        return nm.areNotificationsEnabled()
+    }
+
+    private fun notifyAvailable(info: ReleaseInfo) {
+        if (prefs.getString(NOTIFIED_VERSION, null) == info.version) return
         val nm = app.getSystemService(NotificationManager::class.java) ?: return
+        if (!canNotify(nm)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -268,14 +361,22 @@ class Updater(context: Context, private val executor: ExecutorService) {
                 }
             )
         }
+        val bullets = parseReleaseNotes(info.notes)
+        val summary = bullets.firstOrNull() ?: "Tap to see what's new and install the update."
+        val bigText = if (bullets.isNotEmpty()) {
+            bullets.take(5).joinToString("\n") { "• $it" }
+        } else {
+            "Tap to download and install Lumo v${info.version}."
+        }
         val open = Intent(app, MainActivity::class.java)
             .setAction(ACTION_UPDATE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(app, NOTIFY_ID, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(app))
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("Lumo v$version is ready")
-            .setContentText("Tap to download and install the update.")
+            .setContentTitle("Lumo v${info.version} is ready")
+            .setContentText(summary.take(180))
+            .setStyle(Notification.BigTextStyle().bigText(bigText.take(900)))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
@@ -283,7 +384,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
             nm.notify(NOTIFY_ID, n)
             true
         }.getOrDefault(false)
-        if (posted) prefs.edit().putString(NOTIFIED_VERSION, version).apply()
+        if (posted) prefs.edit().putString(NOTIFIED_VERSION, info.version).apply()
     }
 
     private fun cancelNotification() {
@@ -304,6 +405,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
 
     companion object {
         const val ACTION_UPDATE = "com.krnl.launcher.ACTION_UPDATE"
+        private const val API_LATEST = "https://api.github.com/repos/galawaydude/lumo/releases/latest"
         private const val LATEST = "https://github.com/galawaydude/lumo/releases/latest"
         private const val DOWNLOAD = "https://github.com/galawaydude/lumo/releases/download"
         private const val ACTION_STATUS = "com.krnl.launcher.UPDATE_STATUS"
@@ -311,6 +413,8 @@ class Updater(context: Context, private val executor: ExecutorService) {
         private const val LAST_CHECK = "last_check"
         private const val KNOWN_VERSION = "known_version"
         private const val KNOWN_URL = "known_url"
+        private const val KNOWN_NOTES = "known_notes"
+        private const val KNOWN_SIZE = "known_size"
         private const val NOTIFIED_VERSION = "notified_version"
         private const val CHANNEL = "updates"
         private const val NOTIFY_ID = 7400
@@ -326,6 +430,43 @@ class Updater(context: Context, private val executor: ExecutorService) {
                 if (p != q) return p > q
             }
             return false
+        }
+
+        fun parseReleaseNotes(raw: String): List<String> {
+            if (raw.isBlank()) return emptyList()
+            val lines = raw.lines()
+            val section = ArrayList<String>()
+            var inNew = false
+            var sawHeading = false
+            for (line in lines) {
+                val t = line.trim()
+                if (t.startsWith("#")) {
+                    val low = t.lowercase()
+                    if (low.contains("new") || low.contains("change") || low.contains("fix") || low.contains("release")) {
+                        inNew = true
+                        sawHeading = true
+                    } else if (inNew) {
+                        break
+                    }
+                    continue
+                }
+                if (inNew && (t.startsWith("- ") || t.startsWith("* "))) {
+                    val item = t.substring(2).replace("`", "").replace("**", "").trim()
+                    if (item.isNotEmpty()) section += item
+                }
+            }
+            if (section.isNotEmpty()) return section
+            if (!sawHeading) {
+                val fallback = lines.map { it.trim() }
+                    .filter { it.startsWith("- ") || it.startsWith("* ") }
+                    .map { it.substring(2).replace("`", "").replace("**", "").trim() }
+                    .filter { it.isNotEmpty() }
+                if (fallback.isNotEmpty()) return fallback
+            }
+            return lines.map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .take(4)
+                .map { it.replace("`", "").replace("**", "") }
         }
     }
 }

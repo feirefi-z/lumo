@@ -18,12 +18,17 @@ if command -v agy >/dev/null 2>&1; then
   done
   echo "antigravity_auth=$auth"
   if [ "$auth" = 1 ]; then
-    models=$(timeout 12 agy models 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | awk '{
-      gsub(/^[*•\- ]+/, "");
-      if ($1 ~ /^[a-zA-Z0-9][a-zA-Z0-9._\/:-]+$/ && $1 !~ /^(Model|MODEL|ID|Name|Available|Usage|Flags|---)/) {
-        if (!seen[$1]++) print $1;
-      }
-    }' | head -n 16 | paste -sd ',' -)
+    mc="$HOME/.lumo/agy_models"
+    if [ ! -s "$mc" ] || [ -n "$(find "$mc" -mmin +720 2>/dev/null)" ]; then
+      fresh=$(timeout 6 agy models 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | awk '{
+        gsub(/^[*•\- ]+/, "");
+        if ($1 ~ /^[a-zA-Z0-9][a-zA-Z0-9._\/:-]+$/ && $1 !~ /^(Model|MODEL|ID|Name|Available|Usage|Flags|---)/) {
+          if (!seen[$1]++) print $1;
+        }
+      }' | head -n 16 | paste -sd ',' -)
+      [ -n "$fresh" ] && printf '%s' "$fresh" > "$mc"
+    fi
+    models=$(cat "$mc" 2>/dev/null)
     [ -n "$models" ] && echo "antigravity_models=$models"
   fi
 else

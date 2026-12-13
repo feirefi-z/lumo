@@ -235,16 +235,19 @@ class AiSetupView(
 
     private fun agentRow(col: LinearLayout, a: AgentInfo) {
         val canAct = st.linked && st.prepared
+        val busyCheck = (st.checking || st.preparing) && !a.installed
         val (sub, color) = when {
+            !canAct && (st.checking || st.preparing) -> "checking…" to metro.subtle
             !canAct -> "finish set up first" to metro.subtle
             a.installing -> (a.progress.ifBlank { "installing…" }) to metro.accent
+            busyCheck -> "checking…" to metro.subtle
             !a.installed && a.error.isNotBlank() -> "install failed: ${a.error.take(120)} · tap to retry" to metro.accent
             !a.installed -> (if (a.id == "claude") "not installed, about 250 MB · tap to install" else "not installed, about 120 MB · tap to install") to metro.accent
             !a.signedIn -> "installed ${a.version} · tap to sign in" to metro.accent
             else -> "ready ${a.version} · tap to chat, hold to sign in again" to metro.subtle
         }
-        val box = row(col, a.name, sub, color, dim = !canAct) {
-            if (!canAct || a.installing) return@row
+        val box = row(col, a.name, sub, color, dim = !canAct || busyCheck) {
+            if (!canAct || a.installing || busyCheck) return@row
             when {
                 !a.installed -> hub.install(a.id)
                 !a.signedIn -> hub.login(a.id)
@@ -460,6 +463,19 @@ class ChatView(
         top.addView(topLabel, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         top.addView(historyBtn)
         top.addView(newBtn)
+        top.addView(TextView(context).apply {
+            text = "setup"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.subtle)
+            setPadding(fonts.dpi(10f), fonts.dpi(6f), 0, fonts.dpi(6f))
+            tag = "setup"
+            isClickable = true
+            setOnClickListener {
+                hideKeyboard()
+                onSetup()
+            }
+        })
         column.addView(top)
         column.addView(pivots, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -559,6 +575,12 @@ class ChatView(
         topLabel.setTextColor(metro.subtle)
         historyBtn.setTextColor(metro.fg)
         newBtn.setTextColor(metro.accent)
+        (column.getChildAt(0) as? LinearLayout)?.let { row ->
+            for (i in 0 until row.childCount) {
+                val v = row.getChildAt(i)
+                if (v is TextView && v.tag == "setup") v.setTextColor(metro.subtle)
+            }
+        }
         styleModelPill()
         barDivider.setBackgroundColor(metro.disabled)
         barWrap.setBackgroundColor(metro.chrome)

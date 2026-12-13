@@ -1,6 +1,7 @@
 package com.krnl.launcher.ai
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -21,6 +22,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.krnl.launcher.KrnlApplication
 import com.krnl.launcher.MainActivity
+import com.krnl.launcher.R
 import com.krnl.launcher.ui.lumia.ChatView
 import com.krnl.launcher.ui.lumia.Metro
 import com.krnl.launcher.ui.lumia.MetroFonts
@@ -33,6 +35,7 @@ class AiChatActivity : Activity() {
     private lateinit var hub: AiHub
     private lateinit var root: FrameLayout
     private lateinit var chatView: ChatView
+    private lateinit var statusBarScrim: View
     private var metro: Metro = metroFor("cobalt", false)
     private var topInsetPx = 0
     private var bottomInsetPx = 0
@@ -61,7 +64,7 @@ class AiChatActivity : Activity() {
         window.setFormat(PixelFormat.OPAQUE)
         configureEdgeToEdge()
         window.setBackgroundDrawable(ColorDrawable(metro.bg))
-        applySystemBarAppearance(metro.light)
+        applyTaskDescription()
 
         val initialAgent = resolveInitialAgent(intent)
         hub.lastAgent = initialAgent
@@ -82,7 +85,9 @@ class AiChatActivity : Activity() {
             },
             onToast = { showToast(it) }
         )
+        statusBarScrim = View(this).apply { setBackgroundColor(metro.bg) }
         root.addView(chatView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(statusBarScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.TOP))
 
         root.setOnApplyWindowInsetsListener { _, insets ->
             val top: Int
@@ -103,6 +108,7 @@ class AiChatActivity : Activity() {
             if (top != topInsetPx || bottom != bottomInsetPx) {
                 topInsetPx = top
                 bottomInsetPx = bottom
+                statusBarScrim.layoutParams = (statusBarScrim.layoutParams as FrameLayout.LayoutParams).apply { height = top }
                 chatView.setInsets(top, bottom)
             }
             if (ime != imeBottomPx) {
@@ -113,6 +119,7 @@ class AiChatActivity : Activity() {
         }
 
         setContentView(root)
+        applySystemBarAppearance(metro.light)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val cb = OnBackInvokedCallback { handleBack() }
@@ -126,14 +133,34 @@ class AiChatActivity : Activity() {
                 metro = next
                 hub.accentColor = metro.accent
                 window.setBackgroundDrawable(ColorDrawable(metro.bg))
+                statusBarScrim.setBackgroundColor(metro.bg)
                 applySystemBarAppearance(metro.light)
+                applyTaskDescription()
                 chatView.update(hub.state.value, metro)
             }
         }
         unsubs += hub.state.observe { st ->
             chatView.update(st, metro)
         }
-        hub.status()
+    }
+
+    private fun applyTaskDescription() {
+        runCatching {
+            val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ActivityManager.TaskDescription.Builder()
+                    .setLabel("Lumo AI")
+                    .setIcon(R.mipmap.ic_launcher)
+                    .setPrimaryColor(metro.bg)
+                    .build()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                ActivityManager.TaskDescription("Lumo AI", R.mipmap.ic_launcher, metro.bg)
+            } else {
+                @Suppress("DEPRECATION")
+                ActivityManager.TaskDescription("Lumo AI", null, metro.bg)
+            }
+            setTaskDescription(desc)
+        }
     }
 
     private fun resolveInitialAgent(intent: Intent?): String {
@@ -159,7 +186,7 @@ class AiChatActivity : Activity() {
         finish()
     }
 
-    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         handleBack()
     }
@@ -168,7 +195,7 @@ class AiChatActivity : Activity() {
         super.onResume()
         resumed = true
         hub.chatVisible = chatView.currentAgent
-        hub.status()
+        hub.refresh()
     }
 
     override fun onPause() {
@@ -229,7 +256,7 @@ class AiChatActivity : Activity() {
         lastLightBar = light
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            window.insetsController?.setSystemBarsAppearance(if (light) mask else 0, mask)
+            runCatching { window.decorView.windowInsetsController?.setSystemBarsAppearance(if (light) mask else 0, mask) }
         } else {
             @Suppress("DEPRECATION")
             var flags = window.decorView.systemUiVisibility
