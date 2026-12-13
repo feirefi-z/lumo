@@ -8,6 +8,7 @@ shopt -s lastpipe
 agent="$1"
 CHAT="$2"
 resume="$3"
+model="$4"
 TOKEN=$(cat "$HOME/.lumo/token")
 prompt=$(cat)
 run="$HOME/.lumo/run"
@@ -37,17 +38,20 @@ case "$agent" in
     args=(-p --output-format stream-json --verbose --permission-mode bypassPermissions
       --append-system-prompt "$(cat "$HOME/lumo/PHONE.md")")
     [ -n "$resume" ] && args+=(--resume "$resume")
+    [ -n "$model" ] && args+=(--model "$model")
     claude "${args[@]}" "$prompt" 2>"$err" | jq --unbuffered -r -f "$HOME/.lumo/claude.jq" 2>/dev/null ;;
   antigravity)
     args=(-p "$prompt" --output-format stream-json --dangerously-skip-permissions)
     [ -n "$resume" ] && args+=(--conversation "$resume")
+    [ -n "$model" ] && args+=(--model "$model")
     agy "${args[@]}" 2>"$err" | jq --unbuffered -r -f "$HOME/.lumo/agy.jq" 2>/dev/null ;;
   *) echo "unknown agent $agent" > "$err" ;;
 esac | {
   buf=""
   while :; do
     if IFS=$'\t' read -t 0.35 -r k b; then
-      b=$(printf '%b' "$b")
+      b=$(printf '%b.' "$b")
+      b="${b%.}"
       if [ "$k" = delta ]; then
         buf+="$b"
         continue

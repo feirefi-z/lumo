@@ -49,7 +49,8 @@ class MediaRepository(
             context.contentResolver,
             "enabled_notification_listeners"
         ).orEmpty()
-        return enabled.contains(context.packageName)
+        val prefix = "${context.packageName}/"
+        return enabled.split(':').any { it.startsWith(prefix) }
     }
 
     fun openNotificationAccessSettings() {

@@ -12,13 +12,14 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import com.krnl.launcher.MainActivity
 import com.krnl.launcher.R
 import com.krnl.launcher.util.StateHolder
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.concurrent.Executors
+
+data class ModelOption(val id: String, val label: String, val note: String = "")
 
 data class AgentInfo(
     val id: String,
@@ -28,12 +29,23 @@ data class AgentInfo(
     val signedIn: Boolean = false,
     val installing: Boolean = false,
     val progress: String = "",
-    val error: String = ""
+    val error: String = "",
+    val models: List<ModelOption> = AiHub.defaultModelsFor(id)
 ) {
     val ready: Boolean get() = installed && signedIn
 }
 
 data class ChatLine(val role: Char, val text: String)
+
+data class ChatThread(
+    val id: String,
+    val agent: String,
+    val title: String,
+    val sessionId: String = "",
+    val model: String = "",
+    val updatedAtMs: Long = 0L,
+    val lines: List<ChatLine> = emptyList()
+)
 
 data class AiState(
     val termux: Boolean = false,
@@ -45,23 +57,167 @@ data class AiState(
     val control: Boolean = false,
     val checking: Boolean = false,
     val agents: List<AgentInfo> = AiHub.AGENTS.map { AgentInfo(it.first, it.second) },
-    val chats: Map<String, List<ChatLine>> = emptyMap(),
+    val threads: List<ChatThread> = emptyList(),
+    val activeThreads: Map<String, String> = emptyMap(),
+    val selectedModels: Map<String, String> = emptyMap(),
     val running: Set<String> = emptySet(),
     val note: String = ""
 ) {
     fun agent(id: String): AgentInfo? = agents.firstOrNull { it.id == id }
     val anyReady: Boolean get() = agents.any { it.ready }
+
+    fun thread(id: String?): ChatThread? = if (id == null) null else threads.firstOrNull { it.id == id }
+
+    fun activeThread(agent: String): ChatThread? = thread(activeThreads[agent])
+
+    fun latestThread(agent: String): ChatThread? =
+        activeThread(agent) ?: threads.firstOrNull { it.agent == agent }
+
+    fun isRunning(agent: String): Boolean {
+        val active = activeThreads[agent]
+        return active != null && active in running
+    }
+
+    fun isAnyRunningFor(agent: String): Boolean =
+        threads.any { it.agent == agent && it.id in running }
+
+    fun modelFor(agent: String): String = selectedModels[agent].orEmpty()
+
+    fun modelLabel(agent: String): String {
+        val id = modelFor(agent)
+        val opts = agent(agent)?.models ?: AiHub.defaultModelsFor(agent)
+        return opts.firstOrNull { it.id == id }?.label ?: id.ifBlank { "default" }
+    }
+}
+
+object ChatHistoryCodec {
+    const val MAX_THREADS = 40
+    const val MAX_LINES = 80
+    private const val SEP_THREAD = "\u001C"
+    private const val SEP_FIELD = "\u001D"
+    private const val SEP_LINE = "\u001E"
+    private const val SEP_ROLE = "\u001F"
+
+    fun titleFrom(firstMessage: String): String {
+        val clean = firstMessage.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+        return if (clean.length > 52) clean.take(51).trimEnd() + "…" else clean.ifBlank { "new chat" }
+    }
+
+    private fun clean(s: String): String =
+        s.replace(SEP_THREAD, "").replace(SEP_FIELD, "").replace(SEP_LINE, "").replace(SEP_ROLE, "")
+
+    fun encodeThreads(threads: List<ChatThread>): String =
+        threads.sortedByDescending { it.updatedAtMs }.take(MAX_THREADS).joinToString(SEP_THREAD) { t ->
+            val lines = t.lines.takeLast(MAX_LINES).joinToString(SEP_LINE) { l ->
+                "${l.role}$SEP_ROLE${clean(l.text)}"
+            }
+            listOf(
+                clean(t.id),
+                clean(t.agent),
+                clean(t.title),
+                clean(t.sessionId),
+                clean(t.model),
+                t.updatedAtMs.toString(),
+                lines
+            ).joinToString(SEP_FIELD)
+        }
+
+    fun decodeThreads(raw: String?): List<ChatThread> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = ArrayList<ChatThread>()
+        for (rec in raw.split(SEP_THREAD)) {
+            val p = rec.split(SEP_FIELD, limit = 7)
+            if (p.size < 7) continue
+            val id = p[0]
+            val agent = p[1]
+            if (id.isBlank() || agent.isBlank()) continue
+            val lines = if (p[6].isEmpty()) {
+                emptyList()
+            } else {
+                p[6].split(SEP_LINE).mapNotNull { item ->
+                    val sep = item.indexOf(SEP_ROLE)
+                    if (sep != 1) null else ChatLine(item[0], item.substring(2))
+                }
+            }
+            val title = p[2].ifBlank {
+                lines.firstOrNull { it.role == 'u' }?.let { titleFrom(it.text) } ?: "chat"
+            }
+            out.add(
+                ChatThread(
+                    id = id,
+                    agent = agent,
+                    title = title,
+                    sessionId = p[3],
+                    model = p[4],
+                    updatedAtMs = p[5].toLongOrNull() ?: 0L,
+                    lines = lines.takeLast(MAX_LINES)
+                )
+            )
+        }
+        return out.sortedByDescending { it.updatedAtMs }.take(MAX_THREADS)
+    }
+
+    fun migrateLegacy(rawChats: String?, sessionFor: (String) -> String, nowMs: Long): List<ChatThread> {
+        if (rawChats.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val o = JSONObject(rawChats)
+            val out = ArrayList<ChatThread>()
+            var idx = 0
+            for (k in o.keys()) {
+                val arr = o.getJSONArray(k)
+                val lines = ArrayList<ChatLine>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val s = arr.getString(i)
+                    if (s.length >= 2) lines.add(ChatLine(s[0], s.substring(2)))
+                }
+                if (lines.isEmpty()) continue
+                val title = lines.firstOrNull { it.role == 'u' }?.let { titleFrom(it.text) } ?: "chat"
+                out.add(
+                    ChatThread(
+                        id = "t_${k}_${nowMs.toString(36)}_${idx++}",
+                        agent = k,
+                        title = title,
+                        sessionId = sessionFor(k),
+                        model = "",
+                        updatedAtMs = nowMs - idx,
+                        lines = lines.takeLast(MAX_LINES)
+                    )
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    fun parseModelList(agent: String, raw: String?): List<ModelOption> {
+        val base = AiHub.defaultModelsFor(agent)
+        if (raw.isNullOrBlank()) return base
+        val discovered = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (discovered.isEmpty()) return base
+        val out = ArrayList<ModelOption>(discovered.size + 1)
+        out.add(ModelOption("", "default", "account default"))
+        for (id in discovered) {
+            out.add(ModelOption(id, prettyModelLabel(id), id))
+        }
+        return out
+    }
+
+    fun prettyModelLabel(id: String): String =
+        id.substringAfterLast('/')
+            .replace('-', ' ')
+            .replace('_', ' ')
+            .lowercase()
 }
 
 class AiHub private constructor(private val app: Context) {
 
     private val prefs: SharedPreferences = app.getSharedPreferences("lumo_ai", Context.MODE_PRIVATE)
-    val state = StateHolder(AiState(chats = loadChats()))
+    val state = StateHolder(initialState())
     private val control = Executors.newSingleThreadExecutor { r -> Thread(r, "lumo-control").apply { isDaemon = true } }
     private val openDelta = HashSet<String>()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var runSeq = 0
     private val runIds = HashMap<String, Int>()
+    private val installIds = HashMap<String, Int>()
 
     @Volatile var accentColor: Int = 0xFF1BA1E2.toInt()
     @Volatile var chatVisible: String? = null
@@ -82,9 +238,62 @@ class AiHub private constructor(private val app: Context) {
         get() = prefs.getString(K_LAST, null)?.takeIf { id -> AGENTS.any { it.first == id } } ?: AGENTS.first().first
         set(v) { prefs.edit().putString(K_LAST, v).apply() }
 
+    private fun initialState(): AiState {
+        var threads = ChatHistoryCodec.decodeThreads(prefs.getString(K_THREADS, null))
+        if (threads.isEmpty()) {
+            val legacy = prefs.getString(K_CHATS, null)
+            if (!legacy.isNullOrBlank()) {
+                threads = ChatHistoryCodec.migrateLegacy(legacy, { a -> prefs.getString(K_SESSION + a, null).orEmpty() }, System.currentTimeMillis())
+                if (threads.isNotEmpty()) {
+                    prefs.edit().putString(K_THREADS, ChatHistoryCodec.encodeThreads(threads)).remove(K_CHATS).apply()
+                }
+            }
+        }
+        val active = HashMap<String, String>()
+        for ((id, _) in AGENTS) {
+            val saved = prefs.getString(K_ACTIVE + id, null)
+            val chosen = if (saved != null && threads.any { it.id == saved && it.agent == id }) {
+                saved
+            } else {
+                threads.firstOrNull { it.agent == id }?.id
+            }
+            if (chosen != null) active[id] = chosen
+        }
+        val models = HashMap<String, String>()
+        for ((id, _) in AGENTS) {
+            val m = prefs.getString(K_MODEL + id, null).orEmpty()
+            if (m.isNotEmpty()) models[id] = m
+        }
+        val agents = AGENTS.map { (id, name) ->
+            val cachedList = prefs.getString(K_MODELS_LIST + id, null)
+            AgentInfo(id, name, models = ChatHistoryCodec.parseModelList(id, cachedList))
+        }
+        return AiState(
+            agents = agents,
+            threads = threads,
+            activeThreads = active,
+            selectedModels = models
+        )
+    }
+
     fun setAskBeforeRisky(on: Boolean) {
         prefs.edit().putBoolean(K_ASK, on).apply()
         state.update { it.copy(note = it.note) }
+    }
+
+    fun setModel(agent: String, modelId: String) {
+        prefs.edit().putString(K_MODEL + agent, modelId).apply()
+        state.update { s ->
+            val nextModels = if (modelId.isEmpty()) s.selectedModels - agent else s.selectedModels + (agent to modelId)
+            val activeId = s.activeThreads[agent]
+            val nextThreads = if (activeId != null) {
+                s.threads.map { if (it.id == activeId) it.copy(model = modelId) else it }
+            } else {
+                s.threads
+            }
+            s.copy(selectedModels = nextModels, threads = nextThreads)
+        }
+        saveThreads()
     }
 
     fun onControlChanged() {
@@ -141,15 +350,23 @@ class AiHub private constructor(private val app: Context) {
                 prefs.edit().putInt(K_PUSHED, 0).apply()
                 return@script
             }
+            val edit = prefs.edit()
+            for ((id, _) in AGENTS) {
+                val rawModels = kv["${id}_models"]
+                if (!rawModels.isNullOrBlank()) edit.putString(K_MODELS_LIST + id, rawModels)
+            }
+            edit.apply()
             state.update { s ->
                 s.copy(
                     checking = false,
                     prepared = kv["control_ready"] == "1",
                     agents = s.agents.map { a ->
+                        val rawModels = kv["${a.id}_models"] ?: prefs.getString(K_MODELS_LIST + a.id, null)
                         a.copy(
                             installed = kv["${a.id}_installed"] == "1",
                             version = kv["${a.id}_version"].orEmpty(),
-                            signedIn = kv["${a.id}_auth"] == "1"
+                            signedIn = kv["${a.id}_auth"] == "1",
+                            models = ChatHistoryCodec.parseModelList(a.id, rawModels)
                         )
                     }
                 )
@@ -158,9 +375,22 @@ class AiHub private constructor(private val app: Context) {
     }
 
     fun install(agent: String) {
+        if (state.value.agent(agent)?.installing == true) return
+        val run = ++runSeq
+        installIds[agent] = run
         updateAgent(agent) { it.copy(installing = true, progress = "starting", error = "") }
         Termux.script(app, "lumo-install", listOf(agent), timeoutMs = 0L) { r ->
-            if (r.error != null) updateAgent(agent) { it.copy(installing = false, error = r.error) }
+            if (r.error != null) {
+                updateAgent(agent) { it.copy(installing = false, progress = "", error = r.error) }
+            } else {
+                mainHandler.postDelayed({
+                    if (state.value.agent(agent)?.installing == true && installIds[agent] == run) {
+                        val why = r.stderr.lines().filter { it.isNotBlank() }.takeLast(2).joinToString(" ").ifBlank { "install stopped unexpectedly" }
+                        updateAgent(agent) { it.copy(installing = false, progress = "", error = why) }
+                        status()
+                    }
+                }, 4_000L)
+            }
         }
     }
 
@@ -192,6 +422,15 @@ class AiHub private constructor(private val app: Context) {
         }
     }
 
+    fun openAppInfo() {
+        runCatching {
+            app.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
     fun openTermuxBattery() {
         runCatching {
             app.startActivity(
@@ -200,38 +439,116 @@ class AiHub private constructor(private val app: Context) {
         }
     }
 
-    fun send(agent: String, text: String) {
-        val msg = text.trim()
-        if (msg.isEmpty() || agent in state.value.running) return
-        lastAgent = agent
-        appendLine(agent, ChatLine('u', msg))
-        openDelta.remove(agent)
-        state.update { it.copy(running = it.running + agent) }
-        saveChats()
-        val fresh = state.value.chats[agent].orEmpty().count { it.role == 'u' } <= 1
-        val session = if (fresh) "" else prefs.getString(K_SESSION + agent, null).orEmpty()
-        val run = ++runSeq
-        runIds[agent] = run
-        val started = Termux.script(app, "lumo-run", listOf(agent, agent, session), stdin = msg) { r ->
-            mainHandler.postDelayed({
-                if (agent in state.value.running && runIds[agent] == run) {
-                    val why = r.error ?: r.stderr.lines().filter { it.isNotBlank() }.takeLast(2).joinToString(" ").ifBlank { "the agent stopped without answering" }
-                    finish(agent, "error: $why")
-                }
-            }, 4_000L)
+    fun selectThread(threadId: String): String? {
+        val t = state.value.thread(threadId) ?: return null
+        lastAgent = t.agent
+        prefs.edit().putString(K_ACTIVE + t.agent, t.id).apply()
+        if (t.model != state.value.modelFor(t.agent)) {
+            prefs.edit().putString(K_MODEL + t.agent, t.model).apply()
         }
-        if (!started) finish(agent, "error: could not reach Termux")
+        state.update { s ->
+            val nextModels = if (t.model.isEmpty()) s.selectedModels - t.agent else s.selectedModels + (t.agent to t.model)
+            s.copy(activeThreads = s.activeThreads + (t.agent to t.id), selectedModels = nextModels)
+        }
+        return t.agent
     }
 
-    fun stop(agent: String) {
-        Termux.script(app, "lumo-stop", listOf(agent))
+    fun deleteThread(threadId: String) {
+        if (threadId in state.value.running) return
+        state.update { s ->
+            val remaining = s.threads.filterNot { it.id == threadId }
+            val nextActive = HashMap(s.activeThreads)
+            val iter = nextActive.entries.iterator()
+            while (iter.hasNext()) {
+                val e = iter.next()
+                if (e.value == threadId) {
+                    val replacement = remaining.firstOrNull { it.agent == e.key }?.id
+                    if (replacement != null) {
+                        e.setValue(replacement)
+                        prefs.edit().putString(K_ACTIVE + e.key, replacement).apply()
+                    } else {
+                        iter.remove()
+                        prefs.edit().remove(K_ACTIVE + e.key).apply()
+                    }
+                }
+            }
+            s.copy(threads = remaining, activeThreads = nextActive)
+        }
+        saveThreads()
     }
 
     fun newChat(agent: String) {
-        if (agent in state.value.running) return
-        prefs.edit().remove(K_SESSION + agent).apply()
-        state.update { it.copy(chats = it.chats - agent) }
-        saveChats()
+        prefs.edit().remove(K_ACTIVE + agent).apply()
+        state.update { it.copy(activeThreads = it.activeThreads - agent) }
+    }
+
+    fun send(agent: String, text: String) {
+        val msg = text.trim()
+        if (msg.isEmpty()) return
+        val existing = state.value.activeThread(agent)
+        if (existing != null && existing.id in state.value.running) return
+        lastAgent = agent
+        val now = System.currentTimeMillis()
+        val model = state.value.modelFor(agent)
+        val threadId: String
+        val session: String
+        if (existing == null) {
+            val run = ++runSeq
+            threadId = "t_${agent}_${now.toString(36)}_$run"
+            session = ""
+            val created = ChatThread(
+                id = threadId,
+                agent = agent,
+                title = ChatHistoryCodec.titleFrom(msg),
+                sessionId = "",
+                model = model,
+                updatedAtMs = now,
+                lines = listOf(ChatLine('u', msg))
+            )
+            prefs.edit().putString(K_ACTIVE + agent, threadId).apply()
+            state.update { s ->
+                val list = (listOf(created) + s.threads).sortedByDescending { it.updatedAtMs }.take(ChatHistoryCodec.MAX_THREADS)
+                s.copy(
+                    threads = list,
+                    activeThreads = s.activeThreads + (agent to threadId),
+                    running = s.running + threadId
+                )
+            }
+        } else {
+            threadId = existing.id
+            session = existing.sessionId
+            openDelta.remove(threadId)
+            state.update { s ->
+                val next = s.threads.map { t ->
+                    if (t.id == threadId) {
+                        val lines = (t.lines + ChatLine('u', msg)).takeLast(ChatHistoryCodec.MAX_LINES)
+                        t.copy(updatedAtMs = now, model = model, lines = lines)
+                    } else {
+                        t
+                    }
+                }.sortedByDescending { it.updatedAtMs }
+                s.copy(threads = next, running = s.running + threadId)
+            }
+        }
+        openDelta.remove(threadId)
+        saveThreads()
+        val run = ++runSeq
+        runIds[threadId] = run
+        val started = Termux.script(app, "lumo-run", listOf(agent, threadId, session, model), stdin = msg) { r ->
+            mainHandler.postDelayed({
+                if (threadId in state.value.running && runIds[threadId] == run) {
+                    val why = r.error ?: r.stderr.lines().filter { it.isNotBlank() }.takeLast(2).joinToString(" ").ifBlank { "the agent stopped without answering" }
+                    finish(threadId, "error: $why")
+                }
+            }, 4_000L)
+        }
+        if (!started) finish(threadId, "error: could not reach Termux")
+    }
+
+    fun stop(agent: String) {
+        val threadId = state.value.activeThreads[agent] ?: return
+        if (threadId !in state.value.running) return
+        Termux.script(app, "lumo-stop", listOf(threadId))
     }
 
     internal fun onEvent(chat: String, kind: String, body: String) {
@@ -246,45 +563,60 @@ class AiHub private constructor(private val app: Context) {
             }
             return
         }
-        if (AGENTS.none { it.first == chat }) return
+        val targetId = resolveThreadId(chat) ?: return
         when (kind) {
-            "session" -> if (body.isNotBlank()) prefs.edit().putString(K_SESSION + chat, body).apply()
+            "session" -> if (body.isNotBlank()) {
+                updateThread(targetId) { it.copy(sessionId = body) }
+                saveThreads()
+            }
             "text" -> {
-                openDelta.remove(chat)
-                if (body.isNotBlank()) appendLine(chat, ChatLine('a', body.trim()))
+                openDelta.remove(targetId)
+                if (body.isNotBlank()) appendLine(targetId, ChatLine('a', body.trim()))
             }
             "delta" -> {
-                if (chat in openDelta) {
-                    state.update { s ->
-                        val list = s.chats[chat].orEmpty()
-                        val last = list.lastOrNull()
-                        if (last != null && last.role == 'a') s.copy(chats = s.chats + (chat to (list.dropLast(1) + last.copy(text = last.text + body))))
-                        else s.copy(chats = s.chats + (chat to (list + ChatLine('a', body))))
+                if (targetId in openDelta) {
+                    updateThread(targetId) { t ->
+                        val last = t.lines.lastOrNull()
+                        val next = if (last != null && last.role == 'a') {
+                            t.lines.dropLast(1) + last.copy(text = last.text + body)
+                        } else {
+                            t.lines + ChatLine('a', body)
+                        }
+                        t.copy(updatedAtMs = System.currentTimeMillis(), lines = next.takeLast(ChatHistoryCodec.MAX_LINES))
                     }
                 } else if (body.isNotBlank()) {
-                    openDelta.add(chat)
-                    appendLine(chat, ChatLine('a', body.trimStart()))
+                    openDelta.add(targetId)
+                    appendLine(targetId, ChatLine('a', body.trimStart()))
                 }
             }
             "tool" -> {
-                openDelta.remove(chat)
-                if (body.isNotBlank()) appendLine(chat, ChatLine('t', body.trim().take(140)))
+                openDelta.remove(targetId)
+                if (body.isNotBlank()) appendLine(targetId, ChatLine('t', body.trim().take(140)))
             }
-            "done" -> finish(chat, body)
+            "done" -> finish(targetId, body)
         }
     }
 
-    private fun finish(agent: String, result: String) {
-        openDelta.remove(agent)
+    private fun resolveThreadId(chat: String): String? {
+        val s = state.value
+        if (s.threads.any { it.id == chat }) return chat
+        if (AGENTS.any { it.first == chat }) return s.activeThreads[chat]
+        return null
+    }
+
+    private fun finish(threadId: String, result: String) {
+        if (threadId !in state.value.running) return
+        openDelta.remove(threadId)
         when {
             result == "ok" -> Unit
-            result == "stopped" -> appendLine(agent, ChatLine('e', "stopped"))
-            else -> appendLine(agent, ChatLine('e', result.removePrefix("error: ").ifBlank { "something went wrong" }))
+            result == "stopped" -> appendLine(threadId, ChatLine('e', "stopped"))
+            else -> appendLine(threadId, ChatLine('e', result.removePrefix("error: ").ifBlank { "something went wrong" }))
         }
-        state.update { it.copy(running = it.running - agent) }
+        state.update { it.copy(running = it.running - threadId) }
         PhoneControlService.instance?.endRun()
-        saveChats()
-        if (chatVisible != agent) notifyDone(agent)
+        saveThreads()
+        val thread = state.value.thread(threadId) ?: return
+        if (chatVisible != thread.agent && chatVisible != thread.id) notifyDone(thread)
     }
 
     internal fun onCommand(id: String, cmd: String, args: List<String>, who: String) {
@@ -312,13 +644,14 @@ class AiHub private constructor(private val app: Context) {
     private fun displayName(raw: String): String = AGENTS.firstOrNull { it.first.equals(raw, ignoreCase = true) }?.second ?: raw
 
     internal fun onAction(who: String, label: String) {
-        val chat = AGENTS.firstOrNull { it.second == who || it.first == who }?.first ?: return
+        val agent = AGENTS.firstOrNull { it.second == who || it.first == who }?.first ?: return
         mainHandler.post {
-            if (chat !in state.value.running) return@post
-            openDelta.remove(chat)
-            val last = state.value.chats[chat]?.lastOrNull()
+            val s = state.value
+            val threadId = s.threads.firstOrNull { it.agent == agent && it.id in s.running }?.id ?: return@post
+            openDelta.remove(threadId)
+            val last = s.thread(threadId)?.lines?.lastOrNull()
             if (last?.role == 't' && last.text == label) return@post
-            appendLine(chat, ChatLine('t', label))
+            appendLine(threadId, ChatLine('t', label))
         }
     }
 
@@ -326,10 +659,20 @@ class AiHub private constructor(private val app: Context) {
         Termux.script(app, "lumo-put", listOf(id), stdin = (if (ok) "ok\n" else "err\n") + text + "\n")
     }
 
-    private fun appendLine(agent: String, line: ChatLine) {
+    private fun updateThread(threadId: String, f: (ChatThread) -> ChatThread) {
         state.update { s ->
-            val list = s.chats[agent].orEmpty() + line
-            s.copy(chats = s.chats + (agent to if (list.size > MAX_LINES) list.takeLast(MAX_LINES) else list))
+            s.copy(threads = s.threads.map { if (it.id == threadId) f(it) else it })
+        }
+    }
+
+    private fun appendLine(threadId: String, line: ChatLine) {
+        val now = System.currentTimeMillis()
+        updateThread(threadId) { t ->
+            val list = t.lines + line
+            t.copy(
+                updatedAtMs = now,
+                lines = if (list.size > ChatHistoryCodec.MAX_LINES) list.takeLast(ChatHistoryCodec.MAX_LINES) else list
+            )
         }
     }
 
@@ -337,50 +680,31 @@ class AiHub private constructor(private val app: Context) {
         state.update { s -> s.copy(agents = s.agents.map { if (it.id == id) f(it) else it }) }
     }
 
-    private fun loadChats(): Map<String, List<ChatLine>> = runCatching {
-        val o = JSONObject(prefs.getString(K_CHATS, null) ?: return emptyMap())
-        val out = HashMap<String, List<ChatLine>>()
-        for (k in o.keys()) {
-            val arr = o.getJSONArray(k)
-            val list = ArrayList<ChatLine>(arr.length())
-            for (i in 0 until arr.length()) {
-                val s = arr.getString(i)
-                if (s.length >= 2) list.add(ChatLine(s[0], s.substring(2)))
-            }
-            out[k] = list
-        }
-        out
-    }.getOrDefault(emptyMap())
-
-    private fun saveChats() {
-        val o = JSONObject()
-        for ((k, v) in state.value.chats) {
-            val arr = JSONArray()
-            for (l in v) arr.put("${l.role}:${l.text}")
-            o.put(k, arr)
-        }
-        prefs.edit().putString(K_CHATS, o.toString()).apply()
+    private fun saveThreads() {
+        prefs.edit().putString(K_THREADS, ChatHistoryCodec.encodeThreads(state.value.threads)).apply()
     }
 
-    private fun notifyDone(agent: String) {
+    private fun notifyDone(thread: ChatThread) {
         val nm = app.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Assistant", NotificationManager.IMPORTANCE_DEFAULT))
         }
-        val lines = state.value.chats[agent].orEmpty()
-        val last = lines.lastOrNull { it.role == 'a' || it.role == 'e' }?.text ?: "done"
-        val open = Intent(app, MainActivity::class.java).setAction(ACTION_CHAT).putExtra(EXTRA_AGENT, agent)
+        val last = thread.lines.lastOrNull { it.role == 'a' || it.role == 'e' }?.text ?: "done"
+        val open = Intent(app, AiChatActivity::class.java)
+            .setAction(ACTION_CHAT)
+            .putExtra(EXTRA_AGENT, thread.agent)
+            .putExtra(EXTRA_THREAD, thread.id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val pi = PendingIntent.getActivity(app, agent.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pi = PendingIntent.getActivity(app, thread.agent.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(app))
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(AGENTS.firstOrNull { it.first == agent }?.second ?: agent)
+            .setContentTitle(AGENTS.firstOrNull { it.first == thread.agent }?.second ?: thread.agent)
             .setContentText(last.take(200))
             .setStyle(Notification.BigTextStyle().bigText(last.take(1200)))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        runCatching { nm.notify(NOTIFY_BASE + AGENTS.indexOfFirst { it.first == agent }, n) }
+        runCatching { nm.notify(NOTIFY_BASE + AGENTS.indexOfFirst { it.first == thread.agent }, n) }
     }
 
     private fun setupScript(): String {
@@ -418,17 +742,36 @@ class AiHub private constructor(private val app: Context) {
         const val ACTION_CHAT = "com.krnl.launcher.AI_CHAT"
         const val ACTION_SETUP = "com.krnl.launcher.AI_SETUP"
         const val EXTRA_AGENT = "agent"
+        const val EXTRA_THREAD = "thread"
         private const val OFF = "phone control is off. Tell the user to turn on Lumo phone control (Lumo settings, ai mode)."
         private val BIN_FILES = listOf("lumo", "lumo-put", "lumo-run", "lumo-stop", "lumo-install", "lumo-status", "lumo-login")
         private const val K_TOKEN = "token"
         private const val K_PUSHED = "pushed"
         private const val K_SESSION = "session_"
         private const val K_CHATS = "chats"
+        private const val K_THREADS = "threads_v1"
+        private const val K_ACTIVE = "active_"
+        private const val K_MODEL = "model_"
+        private const val K_MODELS_LIST = "models_list_"
         private const val K_LAST = "last_agent"
         private const val K_ASK = "ask_risky"
         private const val CHANNEL = "assistant"
         private const val NOTIFY_BASE = 7300
-        private const val MAX_LINES = 80
+
+        fun defaultModelsFor(agent: String): List<ModelOption> = when (agent) {
+            "claude" -> listOf(
+                ModelOption("", "default", "recommended for your plan"),
+                ModelOption("sonnet", "sonnet", "fast and smart for daily tasks"),
+                ModelOption("opus", "opus", "deepest reasoning"),
+                ModelOption("haiku", "haiku", "fastest, lightest")
+            )
+            else -> listOf(
+                ModelOption("", "default", "account default"),
+                ModelOption("gemini-2.5-pro", "gemini 2.5 pro", "strongest reasoning"),
+                ModelOption("gemini-2.5-flash", "gemini 2.5 flash", "fast everyday tasks"),
+                ModelOption("claude-sonnet-4-5", "claude sonnet", "balanced coding and phone tasks")
+            )
+        }
 
         @Volatile private var inst: AiHub? = null
 

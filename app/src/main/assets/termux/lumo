@@ -17,6 +17,7 @@ for a in "$@"; do joined+="$a$sep"; done
 limit=45
 case "$cmd" in
   ask) limit=200 ;;
+  tap|hold|url) limit=110 ;;
   wait) limit=$(( ${2:-10} + 30 )) ;;
 esac
 am broadcast -n "$LUMO_PKG/.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_CMD" \

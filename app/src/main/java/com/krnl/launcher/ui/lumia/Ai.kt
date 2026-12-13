@@ -1,9 +1,18 @@
 package com.krnl.launcher.ui.lumia
 
+import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -18,6 +27,13 @@ import com.krnl.launcher.ai.AgentInfo
 import com.krnl.launcher.ai.AiHub
 import com.krnl.launcher.ai.AiState
 import com.krnl.launcher.ai.ChatLine
+import com.krnl.launcher.ai.ChatThread
+import com.krnl.launcher.ai.ModelOption
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private fun FrameLayout.side() = (resources.displayMetrics.widthPixels * 0.05f).toInt()
 
@@ -135,6 +151,18 @@ class AiSetupView(
 
         step(col, 4, "phone control", if (st.control) "on, agents can read the screen and tap for you" to State.DONE
         else "tap, find Lumo phone control, turn it on" to State.TODO) { hub.openAccessibilitySettings() }
+
+        if (!st.control && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            col.addView(TextView(context).apply {
+                text = "blocked as a restricted setting? tap here → tap ⋮ top right → allow restricted settings"
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(metro.accent)
+                setPadding(fonts.dpi(24f), 0, 0, fonts.dpi(10f))
+                isClickable = true
+                setOnClickListener { hub.openAppInfo() }
+            })
+        }
 
         step(col, 5, "keep agents running", "tap, then set termux battery to unrestricted" to State.OPTIONAL) { hub.openTermuxBattery() }
 
@@ -267,24 +295,41 @@ class ChatView(
     private var topInsetPx: Int,
     private var bottomInsetPx: Int,
     private val onSetup: () -> Unit,
-    private val onAgent: (String) -> Unit
+    private val onAgent: (String) -> Unit,
+    private val onToast: (String) -> Unit = {}
 ) : FrameLayout(context) {
 
     private var st: AiState = hub.state.value
     private var imeBottomPx = 0
     private val rendered = ArrayList<ChatLine>()
-    private val lineViews = ArrayList<TextView>()
+    private val lineViews = ArrayList<View>()
+    private var renderedThreadId: String? = null
 
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val topLabel = TextView(context)
+    private val historyBtn = TextView(context)
+    private val newBtn = TextView(context)
     private val pivots = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+    private val metaRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val modelPill = TextView(context)
     private val scroll = ScrollView(context).apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
         isFillViewport = true
     }
     private val messages = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val statusRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val statusDot = View(context)
     private val status = TextView(context)
     private val emptyBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val barWrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val barDivider = View(context)
     private val bar = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -292,7 +337,14 @@ class ChatView(
     private val field = EditText(context)
     private val sendBtn = RoundGlyphView(context, Glyph.SEND, Color.WHITE, Color.BLACK)
     private val stopBtn = TextView(context)
-    private val newBtn = TextView(context)
+
+    private var historyOverlay: FrameLayout? = null
+    private var modelSheet: FrameLayout? = null
+    private var historyMenu: FrameLayout? = null
+    private var pulseAnim: ValueAnimator? = null
+
+    private var lastPivotKey = ""
+    private var lastReady: Boolean? = null
 
     init {
         isClickable = true
@@ -303,6 +355,35 @@ class ChatView(
 
     val currentAgent: String get() = agent
 
+    fun switchToAgent(nextAgent: String) {
+        if (agent == nextAgent) {
+            sync(force = true)
+            return
+        }
+        agent = nextAgent
+        renderedThreadId = null
+        rendered.clear()
+        lineViews.clear()
+        messages.removeAllViews()
+        sync(force = true)
+    }
+
+    fun handleBack(): Boolean {
+        if (historyMenu != null) {
+            dismissHistoryMenu()
+            return true
+        }
+        if (modelSheet != null) {
+            closeModelSheet()
+            return true
+        }
+        if (historyOverlay != null) {
+            closeHistory()
+            return true
+        }
+        return false
+    }
+
     fun update(next: AiState, nextMetro: Metro) {
         val themeChanged = nextMetro != metro
         st = next
@@ -310,8 +391,10 @@ class ChatView(
         if (themeChanged) {
             applyTheme()
             sync(force = true)
+            if (historyOverlay != null) renderHistoryOverlay()
         } else {
             sync(force = false)
+            if (historyOverlay != null) renderHistoryOverlay()
         }
     }
 
@@ -320,8 +403,9 @@ class ChatView(
         topInsetPx = top
         bottomInsetPx = bottom
         val side = side()
-        column.setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, column.paddingBottom)
+        column.setPadding(side, topInsetPx + (side * 0.7f).toInt(), side, column.paddingBottom)
         layoutPads()
+        if (historyOverlay != null) renderHistoryOverlay()
     }
 
     fun setImeBottom(px: Int) {
@@ -337,17 +421,27 @@ class ChatView(
 
     private fun build() {
         val side = side()
-        column.setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, 0)
+        column.setPadding(side, topInsetPx + (side * 0.7f).toInt(), side, 0)
         val top = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        top.addView(TextView(context).apply {
-            text = "LUMO"
+        topLabel.apply {
+            text = "LUMO AI"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        historyBtn.apply {
+            text = "history"
             typeface = fonts.semibold
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            tag = "fg"
-        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            setPadding(fonts.dpi(10f), fonts.dpi(6f), fonts.dpi(10f), fonts.dpi(6f))
+            isClickable = true
+            setOnClickListener {
+                hideKeyboard()
+                openHistory()
+            }
+        }
         newBtn.apply {
             text = "new chat"
             typeface = fonts.semibold
@@ -356,22 +450,48 @@ class ChatView(
             isClickable = true
             setOnClickListener {
                 hub.newChat(agent)
+                renderedThreadId = null
+                rendered.clear()
+                lineViews.clear()
+                messages.removeAllViews()
+                sync(force = true)
             }
         }
+        top.addView(topLabel, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(historyBtn)
         top.addView(newBtn)
         column.addView(top)
         column.addView(pivots, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        messages.setPadding(0, side / 2, 0, side)
+        modelPill.apply {
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(fonts.dpi(10f), fonts.dpi(5f), fonts.dpi(10f), fonts.dpi(5f))
+            isClickable = true
+            attachTilt()
+            setOnClickListener {
+                hideKeyboard()
+                openModelSheet()
+            }
+        }
+        metaRow.setPadding(0, fonts.dpi(2f), 0, fonts.dpi(8f))
+        metaRow.addView(modelPill)
+        column.addView(metaRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        messages.setPadding(0, fonts.dpi(6f), 0, fonts.dpi(14f))
+        statusRow.setPadding(0, fonts.dpi(8f), 0, fonts.dpi(12f))
+        val dotSz = fonts.dpi(8f)
+        statusRow.addView(statusDot, LinearLayout.LayoutParams(dotSz, dotSz).apply { marginEnd = fonts.dpi(8f) })
         status.apply {
             typeface = fonts.regular
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, fonts.dpi(6f), 0, fonts.dpi(6f))
         }
+        statusRow.addView(status)
+
         val inner = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         inner.addView(emptyBox)
         inner.addView(messages)
-        inner.addView(status)
+        inner.addView(statusRow)
         scroll.addView(inner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         column.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -386,7 +506,6 @@ class ChatView(
             setHorizontallyScrolling(false)
             maxLines = 5
             setPadding(side, fonts.dpi(12f), fonts.dpi(8f), fonts.dpi(12f))
-            typeface = fonts.semilight
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_SEND) {
                     submit()
@@ -414,26 +533,35 @@ class ChatView(
         bar.addView(stopBtn, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = fonts.dpi(8f) })
         val sz = fonts.dpi(44f)
         bar.addView(sendBtn, LinearLayout.LayoutParams(sz, sz).apply { marginEnd = side })
-        addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        barWrap.addView(barDivider, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, fonts.dpi(1f)))
+        barWrap.addView(bar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        barWrap.addOnLayoutChangeListener { _, _, topB, _, bottomB, _, oldTop, _, oldBottom ->
+            val h = bottomB - topB
+            if (h != oldBottom - oldTop && column.paddingBottom != h) {
+                column.setPadding(column.paddingLeft, column.paddingTop, column.paddingRight, h)
+                scrollToEnd()
+            }
+        }
+        addView(barWrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         layoutPads()
     }
 
     private fun layoutPads() {
         val bottom = maxOf(bottomInsetPx, imeBottomPx)
         bar.setPadding(0, fonts.dpi(6f), 0, fonts.dpi(6f) + bottom)
-        bar.post {
-            column.setPadding(column.paddingLeft, column.paddingTop, column.paddingRight, bar.height)
+        barWrap.post {
+            column.setPadding(column.paddingLeft, column.paddingTop, column.paddingRight, barWrap.height)
         }
     }
 
     private fun applyTheme() {
         setBackgroundColor(metro.bg)
-        for (i in 0 until column.childCount) {
-            val v = column.getChildAt(i)
-            if (v is LinearLayout) for (j in 0 until v.childCount) (v.getChildAt(j) as? TextView)?.takeIf { it.tag == "fg" }?.setTextColor(metro.fg)
-        }
+        topLabel.setTextColor(metro.subtle)
+        historyBtn.setTextColor(metro.fg)
         newBtn.setTextColor(metro.accent)
-        bar.setBackgroundColor(metro.chrome)
+        styleModelPill()
+        barDivider.setBackgroundColor(metro.disabled)
+        barWrap.setBackgroundColor(metro.chrome)
         field.setTextColor(metro.fg)
         field.setHintTextColor(metro.subtle)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -442,34 +570,53 @@ class ChatView(
                 setSize(fonts.dpi(2f), fonts.dpi(24f))
             }
         }
-        sendBtn.fg = Color.WHITE
+        sendBtn.fg = metro.fg
         sendBtn.bg = metro.chrome
         sendBtn.invalidate()
         stopBtn.setTextColor(metro.fg)
-        stopBtn.background = GradientDrawable().apply { setStroke(fonts.dpi(2f), metro.fg) }
+        stopBtn.background = GradientDrawable().apply {
+            setStroke(fonts.dpi(2f), metro.fg)
+            if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.5f)
+        }
+        statusDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(metro.accent)
+        }
         status.setTextColor(metro.subtle)
         rendered.clear()
         lineViews.clear()
         messages.removeAllViews()
     }
 
+    private fun styleModelPill() {
+        modelPill.setTextColor(metro.fg)
+        modelPill.background = GradientDrawable().apply {
+            setColor(metro.chrome)
+            setStroke(fonts.dpi(1f), metro.disabled)
+            if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.6f)
+        }
+    }
+
     private fun renderPivots() {
         pivots.removeAllViews()
         for ((id, name) in AiHub.AGENTS) {
+            val active = id == agent
+            val busy = st.isAnyRunningFor(id)
             pivots.addView(TextView(context).apply {
-                text = name
+                text = if (busy && !active) "$name ·" else name
                 typeface = fonts.light
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (id == agent) 44f else 30f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (active) 44f else 28f)
                 letterSpacing = -1f / 56f
-                setTextColor(if (id == agent) metro.fg else metro.subtle)
+                setTextColor(if (active) metro.fg else metro.subtle)
                 includeFontPadding = false
-                setPadding(0, fonts.dpi(4f), fonts.dpi(18f), fonts.dpi(8f))
+                setPadding(0, fonts.dpi(2f), fonts.dpi(18f), fonts.dpi(4f))
                 gravity = Gravity.BOTTOM
                 isClickable = true
                 setOnClickListener {
                     if (agent != id) {
                         agent = id
                         onAgent(id)
+                        renderedThreadId = null
                         rendered.clear()
                         lineViews.clear()
                         messages.removeAllViews()
@@ -480,74 +627,145 @@ class ChatView(
         }
     }
 
-    private var lastPivotAgent = ""
-    private var lastReady: Boolean? = null
-
     private fun sync(force: Boolean) {
-        if (force || lastPivotAgent != agent) {
-            lastPivotAgent = agent
+        val pivotKey = "$agent:${AiHub.AGENTS.joinToString(",") { st.isAnyRunningFor(it.first).toString() }}"
+        if (force || lastPivotKey != pivotKey) {
+            lastPivotKey = pivotKey
             renderPivots()
         }
         val info = st.agent(agent)
         val ready = info?.ready == true
-        val running = agent in st.running
+        val thread = st.activeThread(agent)
+        val running = thread != null && thread.id in st.running
+        modelPill.text = "model · ${st.modelLabel(agent)} ▾"
+        modelPill.visibility = if (ready) View.VISIBLE else View.GONE
+
+        val totalThreads = st.threads.size
+        historyBtn.text = if (totalThreads > 0) "history ($totalThreads)" else "history"
+        historyBtn.visibility = if (totalThreads > 0) View.VISIBLE else View.GONE
+
         if (force || lastReady != ready) {
             lastReady = ready
             renderEmpty(info)
         }
-        val lines = st.chats[agent].orEmpty()
+
+        val lines = thread?.lines.orEmpty()
         var changed = false
-        if (rendered.size > lines.size) {
+        if (renderedThreadId != thread?.id || rendered.size > lines.size) {
+            renderedThreadId = thread?.id
             rendered.clear()
             lineViews.clear()
             messages.removeAllViews()
+            changed = true
         }
         for (i in lines.indices) {
             if (i < rendered.size) {
                 if (rendered[i] != lines[i]) {
-                    bindLine(lineViews[i], lines[i])
+                    bindLineView(lineViews[i], lines[i])
                     rendered[i] = lines[i]
                     changed = true
                 }
             } else {
-                val tv = TextView(context)
-                bindLine(tv, lines[i])
-                messages.addView(tv, lineParams(lines[i]))
-                lineViews.add(tv)
+                val v = createLineView(lines[i])
+                messages.addView(v, lineParams(lines[i]))
+                lineViews.add(v)
                 rendered.add(lines[i])
                 changed = true
             }
         }
         emptyBox.visibility = if (lines.isEmpty()) View.VISIBLE else View.GONE
-        status.visibility = if (running) View.VISIBLE else View.GONE
-        status.text = if (running) "${info?.name ?: agent} is working, you can leave this screen" else ""
+        statusRow.visibility = if (running) View.VISIBLE else View.GONE
+        status.text = if (running) "${info?.name ?: agent} is working · switch apps freely" else ""
+        setPulse(running)
         stopBtn.visibility = if (running) View.VISIBLE else View.GONE
         sendBtn.visibility = if (running) View.GONE else View.VISIBLE
         field.isEnabled = ready
-        newBtn.visibility = if (lines.isNotEmpty() && !running) View.VISIBLE else View.INVISIBLE
+        newBtn.visibility = if (lines.isNotEmpty()) View.VISIBLE else View.INVISIBLE
         if (changed || force) scrollToEnd()
+    }
+
+    private fun setPulse(on: Boolean) {
+        if (on) {
+            if (pulseAnim == null) {
+                pulseAnim = ValueAnimator.ofFloat(0.25f, 1f).apply {
+                    duration = 750L
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener { statusDot.alpha = it.animatedValue as Float }
+                    start()
+                }
+            }
+        } else {
+            pulseAnim?.cancel()
+            pulseAnim = null
+            statusDot.alpha = 1f
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        setPulse(false)
+        super.onDetachedFromWindow()
     }
 
     private fun renderEmpty(info: AgentInfo?) {
         emptyBox.removeAllViews()
         val ready = info?.ready == true
         emptyBox.addView(TextView(context).apply {
-            text = if (ready) "ask ${info?.name} to do something" else "${info?.name ?: agent} isn't set up yet"
+            text = if (ready) "ask ${info?.name} anything" else "${info?.name ?: agent} isn't set up yet"
             typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             setTextColor(metro.subtle)
-            setPadding(0, side(), 0, fonts.dpi(4f))
+            setPadding(0, fonts.dpi(24f), 0, fonts.dpi(6f))
         })
-        emptyBox.addView(TextView(context).apply {
-            text = if (ready) "try \"send a hi to myself on whatsapp\" or \"what's the weather in hyderabad\"" else "tap here to set it up"
-            typeface = fonts.regular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(if (ready) metro.subtle else metro.accent)
-            if (!ready) {
+        if (!ready) {
+            emptyBox.addView(TextView(context).apply {
+                text = "tap here to set up ai mode →"
+                typeface = fonts.semibold
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(metro.accent)
+                setPadding(0, fonts.dpi(4f), 0, fonts.dpi(12f))
                 isClickable = true
                 setOnClickListener { onSetup() }
-            }
+            })
+            return
+        }
+        emptyBox.addView(TextView(context).apply {
+            text = "tap a starter below or type your own prompt"
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(metro.subtle)
+            setPadding(0, 0, 0, fonts.dpi(16f))
         })
+        val starters = listOf(
+            "what's the weather today?",
+            "open whatsapp and check my latest message",
+            "summarize what's on my screen"
+        )
+        for (s in starters) {
+            emptyBox.addView(TextView(context).apply {
+                text = s
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(metro.fg)
+                background = GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(fonts.dpi(1.5f), metro.disabled)
+                    if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.6f)
+                }
+                setPadding(fonts.dpi(12f), fonts.dpi(10f), fonts.dpi(12f), fonts.dpi(10f))
+                isClickable = true
+                attachTilt()
+                setOnClickListener {
+                    field.setText(s)
+                    field.setSelection(s.length)
+                    field.requestFocus()
+                    (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = fonts.dpi(8f)
+            })
+        }
     }
 
     private fun lineParams(l: ChatLine): LinearLayout.LayoutParams {
@@ -556,18 +774,25 @@ class ChatView(
             LayoutParams.WRAP_CONTENT
         )
         lp.topMargin = when (l.role) {
-            'u' -> fonts.dpi(16f)
-            't' -> fonts.dpi(2f)
-            else -> fonts.dpi(8f)
+            'u' -> fonts.dpi(18f)
+            't' -> fonts.dpi(3f)
+            else -> fonts.dpi(10f)
         }
         if (l.role == 'u') {
             lp.gravity = Gravity.END
-            lp.marginStart = fonts.dpi(48f)
+            lp.marginStart = fonts.dpi(44f)
         }
         return lp
     }
 
-    private fun bindLine(tv: TextView, l: ChatLine) {
+    private fun createLineView(l: ChatLine): View {
+        val tv = TextView(context)
+        bindLineView(tv, l)
+        return tv
+    }
+
+    private fun bindLineView(v: View, l: ChatLine) {
+        val tv = v as TextView
         tv.setTextIsSelectable(l.role == 'a')
         when (l.role) {
             'u' -> {
@@ -579,16 +804,20 @@ class ChatView(
                     setColor(metro.accent)
                     if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.75f)
                 }
-                tv.setPadding(fonts.dpi(12f), fonts.dpi(8f), fonts.dpi(12f), fonts.dpi(10f))
+                tv.setPadding(fonts.dpi(14f), fonts.dpi(9f), fonts.dpi(14f), fonts.dpi(11f))
+                tv.setOnLongClickListener {
+                    copyText(l.text)
+                    true
+                }
             }
             'a' -> {
-                tv.text = tidy(l.text)
+                tv.text = formatAssistant(l.text)
                 tv.typeface = fonts.semilight
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
                 tv.setTextColor(metro.fg)
                 tv.background = null
                 tv.setPadding(0, 0, 0, 0)
-                tv.setLineSpacing(0f, 1.05f)
+                tv.setLineSpacing(fonts.dp(2f), 1.08f)
             }
             't' -> {
                 tv.text = "›  ${l.text}"
@@ -596,7 +825,7 @@ class ChatView(
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 tv.setTextColor(metro.subtle)
                 tv.background = null
-                tv.setPadding(0, 0, 0, 0)
+                tv.setPadding(fonts.dpi(4f), 0, 0, 0)
                 tv.maxLines = 2
             }
             else -> {
@@ -610,16 +839,340 @@ class ChatView(
         }
     }
 
-    private fun tidy(s: String): String = s
-        .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
-        .replace(Regex("(?m)^#{1,6}\\s*"), "")
-        .replace(Regex("(?m)^\\s*[-*]\\s+"), "• ")
-        .replace("`", "")
-        .trim()
+    private fun copyText(text: String) {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("lumo", text))
+        onToast("copied")
+    }
+
+    private fun formatAssistant(raw: String): CharSequence {
+        val cleaned = raw
+            .replace(Regex("(?m)^#{1,6}\\s+(.+)$"), "**$1**")
+            .replace(Regex("(?m)^\\s*[-*]\\s+"), "• ")
+            .trim()
+        val sb = SpannableStringBuilder()
+        var i = 0
+        val n = cleaned.length
+        while (i < n) {
+            if (i + 1 < n && cleaned[i] == '*' && cleaned[i + 1] == '*') {
+                val end = cleaned.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    val start = sb.length
+                    sb.append(cleaned, i + 2, end)
+                    sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    i = end + 2
+                    continue
+                }
+            }
+            if (cleaned[i] == '`') {
+                val end = cleaned.indexOf('`', i + 1)
+                if (end > i + 1 && cleaned.indexOf('\n', i + 1).let { it < 0 || it > end }) {
+                    val start = sb.length
+                    sb.append(cleaned, i + 1, end)
+                    sb.setSpan(TypefaceSpan("monospace"), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    i = end + 1
+                    continue
+                }
+            }
+            sb.append(cleaned[i])
+            i++
+        }
+        return sb
+    }
+
+    private fun openModelSheet() {
+        closeModelSheet()
+        val options: List<ModelOption> = st.agent(agent)?.models ?: AiHub.defaultModelsFor(agent)
+        val current = st.modelFor(agent)
+        val wrap = FrameLayout(context).apply {
+            setBackgroundColor(SCRIM_40)
+            isClickable = true
+            setOnClickListener { closeModelSheet() }
+        }
+        val sheet = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(if (metro.light) Color.WHITE else 0xFF1A1A1A.toInt())
+            val pad = side()
+            setPadding(pad, fonts.dpi(18f), pad, fonts.dpi(16f) + bottomInsetPx)
+            isClickable = true
+        }
+        sheet.addView(TextView(context).apply {
+            text = "${agent.uppercase()} MODEL"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(metro.subtle)
+            setPadding(0, 0, 0, fonts.dpi(10f))
+        })
+        val scrollSheet = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+        }
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        for (opt in options) {
+            val selected = opt.id == current
+            val item = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
+                isClickable = true
+                attachTilt()
+                setOnClickListener {
+                    hub.setModel(agent, opt.id)
+                    closeModelSheet()
+                    onToast("using ${opt.label}")
+                }
+            }
+            item.addView(TextView(context).apply {
+                text = if (selected) "✓  ${opt.label}" else opt.label
+                typeface = if (selected) fonts.semibold else fonts.semilight
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+                setTextColor(if (selected) metro.accent else metro.fg)
+                includeFontPadding = false
+            })
+            if (opt.note.isNotBlank() && opt.note != opt.label) {
+                item.addView(TextView(context).apply {
+                    text = opt.note
+                    typeface = fonts.regular
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setTextColor(metro.subtle)
+                    includeFontPadding = false
+                    setPadding(0, fonts.dpi(2f), 0, 0)
+                })
+            }
+            list.addView(item, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        scrollSheet.addView(list, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        val maxH = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+        sheet.addView(scrollSheet, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            if (options.size > 6) height = maxH
+        })
+        wrap.addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        modelSheet = wrap
+        addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun closeModelSheet() {
+        modelSheet?.let { removeView(it) }
+        modelSheet = null
+    }
+
+    private fun openHistory() {
+        if (historyOverlay != null) return
+        val wrap = FrameLayout(context).apply {
+            setBackgroundColor(metro.bg)
+            isClickable = true
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        historyOverlay = wrap
+        renderHistoryOverlay()
+        addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        wrap.animate().alpha(1f).translationX(0f).setDuration(260L).setInterpolator(MetroEase).start()
+    }
+
+    private fun closeHistory() {
+        dismissHistoryMenu()
+        val view = historyOverlay ?: return
+        historyOverlay = null
+        view.animate().cancel()
+        view.animate().alpha(0f).translationX(resources.displayMetrics.widthPixels / 8f).setDuration(150L)
+            .withEndAction { removeView(view) }.start()
+    }
+
+    private fun renderHistoryOverlay() {
+        val wrap = historyOverlay ?: return
+        wrap.removeAllViews()
+        wrap.setBackgroundColor(metro.bg)
+        val side = side()
+        val scrollHist = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+        }
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, bottomInsetPx + side * 2)
+        }
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(TextView(context).apply {
+            text = "LUMO AI"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.fg)
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(TextView(context).apply {
+            text = "new chat"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.accent)
+            setPadding(fonts.dpi(10f), fonts.dpi(6f), 0, fonts.dpi(6f))
+            isClickable = true
+            setOnClickListener {
+                hub.newChat(agent)
+                renderedThreadId = null
+                rendered.clear()
+                lineViews.clear()
+                messages.removeAllViews()
+                closeHistory()
+                sync(force = true)
+            }
+        })
+        col.addView(topRow)
+        col.addView(TextView(context).apply {
+            text = "history"
+            typeface = fonts.light
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
+            letterSpacing = -1f / 56f
+            setTextColor(metro.fg)
+            translationX = -fonts.dp(2f)
+            setPadding(0, fonts.dpi(2f), 0, side)
+            includeFontPadding = false
+        })
+
+        val threads = st.threads
+        if (threads.isEmpty()) {
+            col.addView(TextView(context).apply {
+                text = "no chats yet"
+                typeface = fonts.semilight
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setTextColor(metro.subtle)
+            })
+        } else {
+            val activeId = st.activeThreads[agent]
+            for (t in threads) {
+                col.addView(historyRow(t, t.id == activeId), LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            }
+        }
+        scrollHist.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        wrap.addView(scrollHist, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun historyRow(t: ChatThread, isActive: Boolean): LinearLayout {
+        val running = t.id in st.running
+        val outer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
+            isClickable = true
+            isLongClickable = true
+            attachTilt()
+            setOnClickListener {
+                val a = hub.selectThread(t.id) ?: t.agent
+                agent = a
+                onAgent(a)
+                renderedThreadId = null
+                rendered.clear()
+                lineViews.clear()
+                messages.removeAllViews()
+                closeHistory()
+                sync(force = true)
+            }
+            setOnLongClickListener {
+                showHistoryMenu(t)
+                true
+            }
+        }
+        if (isActive) {
+            outer.addView(View(context).apply { setBackgroundColor(metro.accent) },
+                LinearLayout.LayoutParams(fonts.dpi(3f), LayoutParams.MATCH_PARENT).apply { marginEnd = fonts.dpi(10f) })
+        }
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(TextView(context).apply {
+            text = t.title
+            typeface = fonts.semilight
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(if (isActive) metro.accent else metro.fg)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+        })
+        val preview = t.lines.lastOrNull { it.role == 'a' || it.role == 'u' }?.text?.replace('\n', ' ')?.trim().orEmpty()
+        if (preview.isNotEmpty() && preview != t.title) {
+            box.addView(TextView(context).apply {
+                text = preview
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(metro.subtle)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+                setPadding(0, fonts.dpi(2f), 0, 0)
+            })
+        }
+        val metaParts = ArrayList<String>(4)
+        metaParts += t.agent
+        if (t.model.isNotBlank()) metaParts += t.model
+        if (running) metaParts += "working" else metaParts += relativeWhen(t.updatedAtMs)
+        box.addView(TextView(context).apply {
+            text = metaParts.filter { it.isNotBlank() }.joinToString("  ·  ")
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(if (running) metro.accent else metro.subtle)
+            includeFontPadding = false
+            setPadding(0, fonts.dpi(3f), 0, 0)
+        })
+        outer.addView(box, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        return outer
+    }
+
+    private fun showHistoryMenu(t: ChatThread) {
+        dismissHistoryMenu()
+        val host = historyOverlay ?: return
+        val wrap = FrameLayout(context).apply {
+            setBackgroundColor(SCRIM_40)
+            isClickable = true
+            setOnClickListener { dismissHistoryMenu() }
+        }
+        val items = buildList {
+            add("open" to {
+                val a = hub.selectThread(t.id) ?: t.agent
+                agent = a
+                onAgent(a)
+                renderedThreadId = null
+                rendered.clear()
+                lineViews.clear()
+                messages.removeAllViews()
+                closeHistory()
+                sync(force = true)
+            })
+            if (t.id !in st.running) {
+                add("delete" to {
+                    hub.deleteThread(t.id)
+                    renderHistoryOverlay()
+                })
+            }
+        }
+        val sheet = ContextMenuView(context, fonts, metro, items) { dismissHistoryMenu() }
+        wrap.addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            bottomMargin = bottomInsetPx
+        })
+        historyMenu = wrap
+        host.addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun dismissHistoryMenu() {
+        val m = historyMenu ?: return
+        (m.parent as? FrameLayout)?.removeView(m)
+        historyMenu = null
+    }
+
+    private fun relativeWhen(ms: Long): String {
+        if (ms <= 0L) return ""
+        val diff = System.currentTimeMillis() - ms
+        val mins = diff / 60_000L
+        if (mins < 1L) return "just now"
+        if (mins < 60L) return "${mins}m ago"
+        val hrs = mins / 60L
+        if (hrs < 24L) return "${hrs}h ago"
+        val zone = ZoneId.systemDefault()
+        val at = Instant.ofEpochMilli(ms).atZone(zone)
+        if (at.toLocalDate() == LocalDate.now(zone).minusDays(1)) return "yesterday"
+        return at.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())).lowercase(Locale.getDefault())
+    }
 
     private fun submit() {
         val text = field.text?.toString().orEmpty().trim()
-        if (text.isEmpty() || agent in st.running) return
+        if (text.isEmpty() || st.isRunning(agent)) return
         if (st.agent(agent)?.ready != true) {
             onSetup()
             return

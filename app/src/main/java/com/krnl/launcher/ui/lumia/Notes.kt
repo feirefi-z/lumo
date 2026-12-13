@@ -70,6 +70,13 @@ class NotesOverlayView(
         )
     }
 
+    fun dismissMenu(): Boolean {
+        val m = menuOverlay ?: return false
+        removeView(m)
+        menuOverlay = null
+        return true
+    }
+
     private fun render() {
         removeAllViews()
         editorContainer = null

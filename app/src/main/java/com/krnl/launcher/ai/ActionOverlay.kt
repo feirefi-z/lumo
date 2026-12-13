@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -61,11 +62,20 @@ class ActionOverlay(private val context: Context, private val fonts: MetroFonts)
         }
     }
 
-    fun hide() {
+    fun hide(immediate: Boolean = false) {
         main.post {
             main.removeCallbacks(hideLater)
             main.removeCallbacks(thinking)
             val r = root ?: return@post
+            if (immediate) {
+                glow?.animate()?.cancel()
+                pill?.animate()?.cancel()
+                runCatching { wm.removeView(r) }
+                root = null
+                glow = null
+                pill = null
+                return@post
+            }
             glow?.animate()?.alpha(0f)?.setDuration(300L)?.start()
             pill?.animate()?.alpha(0f)?.translationY(fonts.dp(12f))?.setDuration(240L)?.withEndAction {
                 if (root === r && pill?.alpha == 0f) {
@@ -108,7 +118,11 @@ class ActionOverlay(private val context: Context, private val fonts: MetroFonts)
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         if (runCatching { wm.addView(frame, lp) }.isSuccess) {
             root = frame
@@ -137,12 +151,14 @@ class ActionOverlay(private val context: Context, private val fonts: MetroFonts)
     }
 
     private class GlowView(context: Context, private val fonts: MetroFonts) : View(context) {
+        private class Ripple(val x: Float, val y: Float, val startMs: Long)
+
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val rect = RectF()
         private var accent = 0xFF1BA1E2.toInt()
-        private val ripples = ArrayList<FloatArray>()
+        private val ripples = ArrayList<Ripple>()
         private var pulse = 0f
         private val pulser = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1600L
@@ -163,7 +179,7 @@ class ActionOverlay(private val context: Context, private val fonts: MetroFonts)
         fun ripple(x: Float, y: Float) {
             val loc = IntArray(2)
             getLocationOnScreen(loc)
-            ripples.add(floatArrayOf(x - loc[0], y - loc[1], SystemClock.uptimeMillis().toFloat()))
+            ripples.add(Ripple(x - loc[0], y - loc[1], SystemClock.uptimeMillis()))
             invalidate()
         }
 
@@ -189,23 +205,23 @@ class ActionOverlay(private val context: Context, private val fonts: MetroFonts)
                 rect.set(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f)
                 canvas.drawRoundRect(rect, corner, corner, stroke)
             }
-            val now = SystemClock.uptimeMillis().toFloat()
+            val now = SystemClock.uptimeMillis()
             val it = ripples.iterator()
             while (it.hasNext()) {
                 val r = it.next()
-                val t = (now - r[2]) / RIPPLE_MS
+                val t = (now - r.startMs) / RIPPLE_MS
                 if (t >= 1f) {
                     it.remove()
                     continue
                 }
                 val rad = fonts.dp(14f) + fonts.dp(34f) * t
                 fill.color = withAlpha(accent, ((1f - t) * 150f).toInt())
-                canvas.drawCircle(r[0], r[1], rad, fill)
+                canvas.drawCircle(r.x, r.y, rad, fill)
                 ring.strokeWidth = fonts.dp(2.5f)
                 ring.color = withAlpha(Color.WHITE, ((1f - t) * 230f).toInt())
-                canvas.drawCircle(r[0], r[1], rad, ring)
+                canvas.drawCircle(r.x, r.y, rad, ring)
                 fill.color = withAlpha(Color.WHITE, ((1f - t) * 255f).toInt())
-                canvas.drawCircle(r[0], r[1], fonts.dp(6f), fill)
+                canvas.drawCircle(r.x, r.y, fonts.dp(6f), fill)
             }
         }
 

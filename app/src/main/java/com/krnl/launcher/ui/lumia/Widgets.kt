@@ -305,8 +305,9 @@ class TileTextDrawer(private val fonts: MetroFonts) {
         val hub = com.krnl.launcher.ai.AiHub.peek()
         val st = hub?.state?.value
         val agent = hub?.lastAgent.orEmpty()
-        val running = st != null && agent in st.running
-        val last = st?.chats?.get(agent)?.lastOrNull { it.role == 'a' || it.role == 't' }
+        val thread = st?.latestThread(agent)
+        val running = thread != null && thread.id in st.running
+        val last = thread?.lines?.lastOrNull { it.role == 'a' || it.role == 't' }
         if (size == TileSize.SMALL || (!running && last == null)) {
             if (size == TileSize.SMALL) {
                 val gs = w * 0.42f

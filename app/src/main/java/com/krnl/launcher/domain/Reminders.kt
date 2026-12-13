@@ -98,6 +98,7 @@ object WhenParser {
         }
 
         var date: LocalDate? = null
+        var fromWeekday = false
         dayRe.find(text)?.let { m ->
             val w = m.groupValues[1].lowercase()
             date = when {
@@ -117,6 +118,7 @@ object WhenParser {
                     if (add == 0 && forceNext) add = 7
                     d = d.plusDays(add.toLong())
                     date = d
+                    fromWeekday = true
                     cut(m)
                 }
             }
@@ -181,8 +183,10 @@ object WhenParser {
 
         val at: LocalDateTime = when {
             t != null && d != null -> {
-                val base = LocalDateTime.of(d, t)
-                if (ambiguous && d == now.toLocalDate() && base.isBefore(now) && t.hour < 12) base.plusHours(12) else base
+                var base = LocalDateTime.of(d, t)
+                if (ambiguous && d == now.toLocalDate() && base.isBefore(now) && t.hour < 12) base = base.plusHours(12)
+                if (fromWeekday && base.isBefore(now)) base = base.plusWeeks(1)
+                base
             }
             t != null -> {
                 var base = LocalDateTime.of(now.toLocalDate(), t)
@@ -190,7 +194,11 @@ object WhenParser {
                 if (base.isBefore(now)) base = base.plusDays(1)
                 base
             }
-            d != null -> LocalDateTime.of(d, part ?: LocalTime.of(9, 0))
+            d != null -> {
+                var base = LocalDateTime.of(d, part ?: LocalTime.of(9, 0))
+                if (fromWeekday && base.isBefore(now)) base = base.plusWeeks(1)
+                base
+            }
             else -> {
                 var base = LocalDateTime.of(now.toLocalDate(), part!!)
                 if (part == LocalTime.MIDNIGHT || base.isBefore(now)) base = base.plusDays(1)

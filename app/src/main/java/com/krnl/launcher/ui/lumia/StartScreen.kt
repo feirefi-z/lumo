@@ -120,6 +120,7 @@ class StartView(
     private var noteCount: Int = 0
     private var resumed: Boolean = false
     private var hasClockTile: Boolean = false
+    private var hasRemindersTile: Boolean = false
     private var pagerBusy: Boolean = false
     private var today: LocalDate = LocalDate.now()
 
@@ -340,6 +341,7 @@ class StartView(
         clockTileKey = nextTiles.firstOrNull { it.second != null && LiveTiles.faceFor(it.second!!.packageName) == LiveFace.CLOCK }?.first?.key
         hasClockTile = clockTileKey != null
         hasMusicTile = nextTiles.any { it.first.key == WidgetKind.MUSIC.key }
+        hasRemindersTile = nextTiles.any { it.first.key == WidgetKind.REMINDERS.key }
         val occ = Array(grid.rows) { BooleanArray(cols) }
         for (p in grid.placed) {
             for (ry in p.row until (p.row + p.tile.size.h).coerceAtMost(grid.rows)) {
@@ -525,7 +527,7 @@ class StartView(
         var animating = torchAnim.step(nowMs)
         if (!scroller.isFinished) animating = true
 
-        val wallNowMs = if (hasClockTile) System.currentTimeMillis() else 0L
+        val wallNowMs = if (hasClockTile || hasRemindersTile) System.currentTimeMillis() else 0L
         canvas.getClipBounds(clipBoundsRect)
         val viewTop = scrollOffset + clipBoundsRect.top - geo.margin
         val viewBottom = scrollOffset + clipBoundsRect.bottom + geo.margin
@@ -819,9 +821,11 @@ class StartView(
                     val hub = com.krnl.launcher.ai.AiHub.peek()
                     val st = hub?.state?.value
                     val agent = hub?.lastAgent.orEmpty()
+                    val thread = st?.latestThread(agent)
                     stamp = stamp * 31L + agent.hashCode()
-                    stamp = stamp * 31L + (if (st != null && agent in st.running) 1 else 0)
-                    stamp = stamp * 31L + (st?.chats?.get(agent)?.lastOrNull()?.hashCode() ?: 0)
+                    stamp = stamp * 31L + (thread?.id?.hashCode() ?: 0)
+                    stamp = stamp * 31L + (if (thread != null && thread.id in st.running) 1 else 0)
+                    stamp = stamp * 31L + (thread?.lines?.lastOrNull()?.hashCode() ?: 0)
                     stamp = stamp * 31L + (if (st?.anyReady == true) 1 else 0)
                 }
                 WidgetKind.NAV -> {

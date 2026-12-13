@@ -106,6 +106,7 @@ class AppListView(
             }
             onTapSettings = { onOpenSettings?.invoke() }
             onTapPay = { vpa, amount -> onPay?.invoke(vpa, amount) }
+            onScrollStart = { if (searching) hideKeyboard() }
         }
         mainColumn.addView(topBarHolder, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         mainColumn.addView(listCanvas, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -281,7 +282,7 @@ class AppListView(
                     }
                 })
                 setOnEditorActionListener { _, actionId, ev ->
-                    if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEARCH || (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                    if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEARCH || (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)) {
                         val pay = if (WidgetKind.PAY.available) PayRepository.parsePayQuery(query) else null
                         if (pay != null) onPay?.invoke(pay.first, pay.second) else listCanvas.firstApp()?.let { onLaunch?.invoke(it) }
                         true
@@ -394,6 +395,8 @@ class AppListView(
 
     private fun openContextMenu(app: AppEntry) {
         closeContextMenu()
+        hideKeyboard()
+        searchInput?.clearFocus()
         menuFor = app
         listCanvas.setDimmedExcept(app.key)
         val items = buildList<Pair<String, () -> Unit>> {
@@ -434,6 +437,7 @@ private class AppListCanvas(
     var onLongPressApp: ((AppEntry) -> Unit)? = null
     var onTapSettings: (() -> Unit)? = null
     var onTapPay: ((String, String?) -> Unit)? = null
+    var onScrollStart: (() -> Unit)? = null
 
     private var metro: Metro = metroFor("cobalt", false)
     private var rows: List<ListRow> = emptyList()
@@ -455,6 +459,7 @@ private class AppListCanvas(
     private val dstRect = RectF()
     private val clipBoundsRect = Rect()
     private val sqCanvas = Canvas()
+    private val failedIcons = HashSet<String>(8)
     private val squareCache = object : LruCache<String, Bitmap>(3 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
         override fun entryRemoved(evicted: Boolean, key: String, oldValue: Bitmap, newValue: Bitmap?) {
@@ -480,6 +485,24 @@ private class AppListCanvas(
         return baked
     }
 
+    private fun bakeAppSquare(app: AppEntry, icon: TileIcon, tileI: Int): Bitmap {
+        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}:${metro.rounded}:${metro.bg}"
+        var baked = squareCache.get(cacheKey)
+        if (baked == null || baked.isRecycled) {
+            baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
+            sqCanvas.setBitmap(baked)
+            sqCanvas.drawColor(metro.tileFor(icon))
+            val sz = if (icon.glyph) tileI * 0.72f else tileI * 0.62f
+            val o = (tileI - sz) / 2f
+            dstRect.set(o, o, o + sz, o + sz)
+            sqCanvas.drawBitmap(icon.bitmap, null, dstRect, bmpPaint)
+            if (metro.rounded) sqCanvas.bakeCorners(tileI.toFloat(), tileI.toFloat(), fonts.dp(CORNER_DP * 0.75f), metro.bg)
+            sqCanvas.setBitmap(null)
+            squareCache.put(cacheKey, baked)
+        }
+        return baked
+    }
+
     fun prewarmTopRows() {
         if (rows.isEmpty()) return
         val tileI = tilePx().roundToInt().coerceAtLeast(1)
@@ -491,21 +514,17 @@ private class AppListCanvas(
                     val app = r.app
                     val icon = peekIcon(app)
                     if (icon == null) {
-                        loadIconAsync(app) { prewarmTopRows() }
-                    } else {
-                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}:${metro.rounded}:${metro.bg}"
-                        if (squareCache.get(cacheKey) == null) {
-                            val baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
-                            sqCanvas.setBitmap(baked)
-                            sqCanvas.drawColor(metro.tileFor(icon))
-                            val sz = if (icon.glyph) tileI * 0.72f else tileI * 0.62f
-                            val o = (tileI - sz) / 2f
-                            dstRect.set(o, o, o + sz, o + sz)
-                            sqCanvas.drawBitmap(icon.bitmap, null, dstRect, bmpPaint)
-                            if (metro.rounded) sqCanvas.bakeCorners(tileI.toFloat(), tileI.toFloat(), fonts.dp(CORNER_DP * 0.75f), metro.bg)
-                            sqCanvas.setBitmap(null)
-                            squareCache.put(cacheKey, baked)
+                        if (app.key !in failedIcons) {
+                            loadIconAsync(app) { loaded ->
+                                if (loaded == null) {
+                                    failedIcons.add(app.key)
+                                } else if (isAttachedToWindow) {
+                                    bakeAppSquare(app, loaded, tileI)
+                                }
+                            }
                         }
+                    } else {
+                        bakeAppSquare(app, icon, tileI)
                     }
                     if (++count >= 14) break
                 }
@@ -567,6 +586,7 @@ private class AppListCanvas(
         }
         layoutRows()
         scrollOffset = scrollOffset.coerceIn(0f, maxScrollY())
+        failedIcons.clear()
         invalidate()
     }
 
@@ -714,24 +734,13 @@ private class AppListCanvas(
                         lastSqBottom = boxTop + tileI
                     }
                     val icon = peekIcon(app)
-                    if (icon == null) {
-                        loadIconAsync(app) { invalidate() }
+                    if (icon == null && app.key !in failedIcons) {
+                        loadIconAsync(app) { loaded ->
+                            if (loaded == null) failedIcons.add(app.key) else invalidate()
+                        }
                     }
                     if (icon != null) {
-                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}:${metro.rounded}:${metro.bg}"
-                        var baked = squareCache.get(cacheKey)
-                        if (baked == null || baked.isRecycled) {
-                            baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
-                            sqCanvas.setBitmap(baked)
-                            sqCanvas.drawColor(metro.tileFor(icon))
-                            val sz = if (icon.glyph) tileI * 0.72f else tileI * 0.62f
-                            val o = (tileI - sz) / 2f
-                            dstRect.set(o, o, o + sz, o + sz)
-                            sqCanvas.drawBitmap(icon.bitmap, null, dstRect, bmpPaint)
-                            if (metro.rounded) sqCanvas.bakeCorners(tileI.toFloat(), tileI.toFloat(), fonts.dp(CORNER_DP * 0.75f), metro.bg)
-                            sqCanvas.setBitmap(null)
-                            squareCache.put(cacheKey, baked)
-                        }
+                        val baked = bakeAppSquare(app, icon, tileI)
                         canvas.drawBitmap(baked, side.roundToInt().toFloat(), boxTop, fastBlitPaint)
                     } else {
                         paint.reset()
@@ -885,6 +894,7 @@ private class AppListCanvas(
                 val dy = ev.y - downY
                 if (!scrolling && abs(dy) > touchSlop) {
                     scrolling = true
+                    onScrollStart?.invoke()
                     mainHandler.removeCallbacks(longPressRunnable)
                     tilt.release()
                     lastY = ev.y

@@ -19,7 +19,7 @@ case "$agent" in
 esac
 ev progress "downloading the installer"
 last=0
-{ curl -fsSL "$url" | bash; echo "__rc=$?"; } 2>&1 | tee "$log" | while IFS= read -r line; do
+{ ( set -o pipefail; curl -fsSL "$url" | bash ); echo "__rc=$?"; } 2>&1 | tee "$log" | while IFS= read -r line; do
   line=$(printf '%s' "$line" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r' | cut -c1-120)
   case "$line" in
     __rc=*) continue ;;
@@ -35,6 +35,9 @@ if [ "$rc" = 0 ] && [ "$agent" = claude ] && ! claude --version >/dev/null 2>&1;
   ev progress "downloading Claude Code from Anthropic"
   claude-code-termux-update --force >>"$log" 2>&1 || rc=1
   claude --version >/dev/null 2>&1 || rc=1
+fi
+if [ "$rc" = 0 ] && [ "$agent" = antigravity ] && ! command -v agy >/dev/null 2>&1; then
+  rc=1
 fi
 if [ "$rc" = 0 ]; then
   ev done ok

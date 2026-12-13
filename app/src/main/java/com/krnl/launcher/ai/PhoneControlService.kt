@@ -53,13 +53,14 @@ class PhoneControlService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        overlay?.hide()
+        overlay?.hide(immediate = true)
         instance = null
         AiHub.peek()?.onControlChanged()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        overlay?.hide(immediate = true)
         instance = null
         AiHub.peek()?.onControlChanged()
         super.onDestroy()
@@ -261,6 +262,17 @@ class PhoneControlService : AccessibilityService() {
         return null
     }
 
+    private fun longClickableAncestor(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var p: AccessibilityNodeInfo? = n
+        var hops = 0
+        while (p != null && hops < 8) {
+            if (p.isLongClickable) return p
+            p = p.parent
+            hops++
+        }
+        return null
+    }
+
     private fun node(arg: String?): AccessibilityNodeInfo? {
         val i = arg?.trim()?.toIntOrNull() ?: return null
         synchronized(this) {
@@ -287,7 +299,7 @@ class PhoneControlService : AccessibilityService() {
         }
         val n = node(args.firstOrNull()) ?: return false to "no item ${args.firstOrNull()} on the last screen. Run lumo screen first."
         val label = labelOf(n)
-        val target = clickableAncestor(n)
+        val target = if (long) longClickableAncestor(n) ?: clickableAncestor(n) else clickableAncestor(n)
         val risky = riskyLabel(n, target)
         val pkg = n.packageName?.toString().orEmpty()
         if (risky != null && !confirm(who, "${if (long) "press and hold" else "tap"} “$risky” in ${appLabel(pkg)}", "$pkg|${risky.lowercase()}")) {
@@ -429,10 +441,10 @@ class PhoneControlService : AccessibilityService() {
         if (raw.isBlank()) return false to "usage: lumo url <uri>"
         val uri = Uri.parse(raw.trim())
         val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme in setOf("tel", "sms", "smsto", "mms", "upi", "intent", "mailto") &&
+        if (scheme == "intent") return false to "intent: links are not allowed"
+        if (scheme in setOf("tel", "sms", "smsto", "mms", "upi", "mailto") &&
             !confirm(who, "open $scheme link: ${raw.take(80)}", "url|$raw")
         ) return false to "the user said no to opening that link. Stop and tell the user."
-        if (scheme == "intent") return false to "intent: links are not allowed"
         val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_TASK_ON_HOME)
         if (intent.resolveActivity(packageManager) == null) return false to "nothing on the phone opens that link"
         startActivity(intent)
@@ -569,14 +581,17 @@ class PhoneControlService : AccessibilityService() {
                         if (hw != null) {
                             val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
                             hw.recycle()
-                            val w = 720
-                            val scaled = if (soft.width > w) Bitmap.createScaledBitmap(soft, w, (soft.height * w / soft.width.toFloat()).toInt(), true) else soft
-                            val bos = ByteArrayOutputStream(160_000)
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 70, bos)
-                            if (scaled !== soft) scaled.recycle()
-                            soft.recycle()
-                            out.set(Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))
+                            if (soft != null) {
+                                val w = 720
+                                val scaled = if (soft.width > w) Bitmap.createScaledBitmap(soft, w, (soft.height * w / soft.width.toFloat()).toInt(), true) else soft
+                                val bos = ByteArrayOutputStream(160_000)
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 70, bos)
+                                if (scaled !== soft) scaled.recycle()
+                                soft.recycle()
+                                out.set(Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))
+                            }
                         }
+                    } catch (_: Throwable) {
                     } finally {
                         latch.countDown()
                     }

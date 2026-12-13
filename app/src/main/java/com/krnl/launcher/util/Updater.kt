@@ -1,5 +1,8 @@
 package com.krnl.launcher.util
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -11,6 +14,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.krnl.launcher.MainActivity
+import com.krnl.launcher.R
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,7 +39,9 @@ class Updater(context: Context, private val executor: ExecutorService) {
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val listeners = ArrayList<(State) -> Unit>(2)
     private var pendingApk: File? = null
+    private var lastAttemptMs: Long = 0L
 
+    @Volatile
     var state: State = State.Idle
         private set
 
@@ -54,7 +61,10 @@ class Updater(context: Context, private val executor: ExecutorService) {
                     }
                     if (confirm != null) runCatching { app.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
-                PackageInstaller.STATUS_SUCCESS -> set(State.Latest)
+                PackageInstaller.STATUS_SUCCESS -> {
+                    cancelNotification()
+                    set(State.Latest)
+                }
                 PackageInstaller.STATUS_FAILURE_ABORTED -> recheckAvailable()
                 else -> set(State.Failed(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "install failed"))
             }
@@ -79,13 +89,21 @@ class Updater(context: Context, private val executor: ExecutorService) {
         return { listeners -= listener }
     }
 
+    fun close() {
+        runCatching { app.unregisterReceiver(receiver) }
+        listeners.clear()
+        main.removeCallbacksAndMessages(null)
+    }
+
     fun checkIfDue() {
+        val now = System.currentTimeMillis()
         val last = prefs.getLong(LAST_CHECK, 0L)
-        if (System.currentTimeMillis() - last > CHECK_EVERY_MS) check()
+        if (now - last > CHECK_EVERY_MS && now - lastAttemptMs > RETRY_BACKOFF_MS) check()
     }
 
     fun check() {
         if (state is State.Checking || state is State.Downloading || state is State.Installing) return
+        lastAttemptMs = System.currentTimeMillis()
         set(State.Checking)
         executor.execute {
             val result = runCatching { fetchLatest() }
@@ -95,9 +113,13 @@ class Updater(context: Context, private val executor: ExecutorService) {
                 result.isFailure -> set(State.Failed(if (result.exceptionOrNull() is java.net.UnknownHostException) "no internet for lumo" else "couldn't reach github"))
                 rel != null && newer(rel.first, current) -> {
                     prefs.edit().putString(KNOWN_VERSION, rel.first).putString(KNOWN_URL, rel.second).apply()
+                    notifyAvailable(rel.first)
                     set(State.Available(rel.first, rel.second))
                 }
-                else -> set(State.Latest)
+                else -> {
+                    cancelNotification()
+                    set(State.Latest)
+                }
             }
         }
     }
@@ -147,6 +169,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
             return
         }
         set(State.Installing)
+        cancelNotification()
         executor.execute {
             val ok = runCatching {
                 val installer = app.packageManager.packageInstaller
@@ -235,14 +258,52 @@ class Updater(context: Context, private val executor: ExecutorService) {
         return out
     }
 
+    private fun notifyAvailable(version: String) {
+        if (prefs.getString(NOTIFIED_VERSION, null) == version) return
+        val nm = app.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Notifies you when a new version of Lumo is available"
+                }
+            )
+        }
+        val open = Intent(app, MainActivity::class.java)
+            .setAction(ACTION_UPDATE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(app, NOTIFY_ID, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(app))
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle("Lumo v$version is ready")
+            .setContentText("Tap to download and install the update.")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        val posted = runCatching {
+            nm.notify(NOTIFY_ID, n)
+            true
+        }.getOrDefault(false)
+        if (posted) prefs.edit().putString(NOTIFIED_VERSION, version).apply()
+    }
+
+    private fun cancelNotification() {
+        runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTIFY_ID) }
+    }
+
     private fun set(next: State) {
-        main.post {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             state = next
             for (l in listeners.toList()) l(next)
+        } else {
+            main.post {
+                state = next
+                for (l in listeners.toList()) l(next)
+            }
         }
     }
 
     companion object {
+        const val ACTION_UPDATE = "com.krnl.launcher.ACTION_UPDATE"
         private const val LATEST = "https://github.com/galawaydude/lumo/releases/latest"
         private const val DOWNLOAD = "https://github.com/galawaydude/lumo/releases/download"
         private const val ACTION_STATUS = "com.krnl.launcher.UPDATE_STATUS"
@@ -250,7 +311,11 @@ class Updater(context: Context, private val executor: ExecutorService) {
         private const val LAST_CHECK = "last_check"
         private const val KNOWN_VERSION = "known_version"
         private const val KNOWN_URL = "known_url"
+        private const val NOTIFIED_VERSION = "notified_version"
+        private const val CHANNEL = "updates"
+        private const val NOTIFY_ID = 7400
         private const val CHECK_EVERY_MS = 12L * 60 * 60 * 1000
+        private const val RETRY_BACKOFF_MS = 15L * 60 * 1000
 
         fun newer(a: String, b: String): Boolean {
             val x = a.split('.').map { it.toIntOrNull() ?: 0 }

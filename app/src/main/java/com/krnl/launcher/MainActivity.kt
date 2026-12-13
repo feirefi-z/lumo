@@ -28,6 +28,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.krnl.launcher.ai.AiChatActivity
 import com.krnl.launcher.ai.AiHub
 import com.krnl.launcher.ai.Termux
 import com.krnl.launcher.data.repository.ReminderRepository
@@ -39,10 +40,11 @@ import com.krnl.launcher.ui.StartController
 import com.krnl.launcher.ui.StartUi
 import com.krnl.launcher.ui.lumia.AiSetupView
 import com.krnl.launcher.ui.lumia.AppListView
-import com.krnl.launcher.ui.lumia.ChatView
 import com.krnl.launcher.ui.lumia.CoachStep
 import com.krnl.launcher.ui.lumia.CoachView
 import com.krnl.launcher.ui.lumia.LumoPerms
+import com.krnl.launcher.ui.lumia.PermissionGuideView
+import com.krnl.launcher.ui.lumia.PermissionsOverlayView
 import com.krnl.launcher.ui.lumia.WelcomeView
 import com.krnl.launcher.ui.lumia.ContextMenuView
 import com.krnl.launcher.ui.lumia.Glyph
@@ -83,8 +85,9 @@ class MainActivity : Activity() {
     private var remindersList: List<Reminder> = emptyList()
     private var settingsOverlay: SettingsOverlayView? = null
     private var aiSetupOverlay: AiSetupView? = null
-    private var chatOverlay: ChatView? = null
     private var welcomeOverlay: WelcomeView? = null
+    private var permissionsOverlay: PermissionsOverlayView? = null
+    private var permGuideOverlay: PermissionGuideView? = null
     private var coachOverlay: CoachView? = null
     private lateinit var hub: AiHub
     private lateinit var updater: Updater
@@ -122,6 +125,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (!resumed) return
             ctrl.refreshWidgets()
+            if (WidgetKind.REMINDERS in lastWidgetKinds) startView.invalidate()
             mainHandler.postDelayed(this, 60_000L)
         }
     }
@@ -165,6 +169,7 @@ class MainActivity : Activity() {
                 val kind = WidgetKind.of(tile.key)
                 if (app == null) {
                     when (kind) {
+                        WidgetKind.WELLBEING -> if (!widgetData.usageAllowed) showPermissionGuide(LumoPerms.USAGE) else ctrl.widgetTap(kind)
                         WidgetKind.NOTES -> {
                             noteId = null
                             openNotes()
@@ -193,11 +198,15 @@ class MainActivity : Activity() {
             }
             onMusicAction = { action ->
                 if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
-                when (action) {
-                    MusicAction.PREV -> ctrl.musicPrev()
-                    MusicAction.TOGGLE -> ctrl.musicToggle()
-                    MusicAction.NEXT -> ctrl.musicNext()
-                    MusicAction.OPEN -> ctrl.musicOpenApp()
+                if (!widgetData.music.hasPermission) {
+                    showPermissionGuide(LumoPerms.MEDIA)
+                } else {
+                    when (action) {
+                        MusicAction.PREV -> ctrl.musicPrev()
+                        MusicAction.TOGGLE -> ctrl.musicToggle()
+                        MusicAction.NEXT -> ctrl.musicNext()
+                        MusicAction.OPEN -> ctrl.musicOpenApp()
+                    }
                 }
             }
             onEdit = { key ->
@@ -330,13 +339,13 @@ class MainActivity : Activity() {
         }
         unsubs += hub.state.observe { st ->
             aiSetupOverlay?.update(st, metro)
-            chatOverlay?.update(st, metro)
             if (WidgetKind.ASSISTANT in lastWidgetKinds) startView.invalidate()
         }
         when (intent?.action) {
             ReminderRepository.ACTION_OPEN -> mainHandler.post { openReminders(editor = false) }
-            AiHub.ACTION_CHAT -> mainHandler.post { openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent) }
+            AiHub.ACTION_CHAT -> mainHandler.post { openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent, intent.getStringExtra(AiHub.EXTRA_THREAD)) }
             AiHub.ACTION_SETUP -> mainHandler.post { openAiSetup() }
+            Updater.ACTION_UPDATE -> mainHandler.post { handleUpdateIntent() }
         }
         val welcomePrefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
         if (!welcomePrefs.getBoolean(WELCOME_DONE, false)) {
@@ -443,8 +452,8 @@ class MainActivity : Activity() {
             statusBarScrim.layoutParams = (statusBarScrim.layoutParams as FrameLayout.LayoutParams).apply { height = top }
             layoutBars(force = true)
             aiSetupOverlay?.setInsets(top, bottom)
-            chatOverlay?.setInsets(top, bottom)
             welcomeOverlay?.setInsets(top, bottom)
+            permissionsOverlay?.setInsets(top, bottom)
             coachOverlay?.setInsets(top, bottom)
         } else {
             layoutBars(force = false)
@@ -453,7 +462,6 @@ class MainActivity : Activity() {
             imeBottomPx = ime
             notesOverlay?.setImeBottom(ime)
             remindersOverlay?.setImeBottom(ime)
-            chatOverlay?.setImeBottom(ime)
         }
     }
 
@@ -468,6 +476,7 @@ class MainActivity : Activity() {
             startView.setTheme(metro)
             appListView.setTheme(metro)
             welcomeOverlay?.setTheme(metro)
+            permissionsOverlay?.setTheme(metro)
             coachOverlay?.setTheme(metro)
             applySystemBarAppearance(metro.light)
             if (lastBgApplied != metro.bg) {
@@ -485,7 +494,6 @@ class MainActivity : Activity() {
         notesOverlay?.update(notesList, noteId, metro)
         remindersOverlay?.update(remindersList, metro)
         aiSetupOverlay?.update(hub.state.value, metro)
-        chatOverlay?.update(hub.state.value, metro)
 
         val kinds = ui.tiles.mapNotNullTo(HashSet()) { WidgetKind.of(it.first.key) }
         if (kinds != lastWidgetKinds) {
@@ -522,7 +530,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncPagerScrollEnabled() {
-        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && chatOverlay == null && welcomeOverlay == null && coachOverlay == null && moreFor == null
+        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && welcomeOverlay == null && permissionsOverlay == null && permGuideOverlay == null && coachOverlay == null && moreFor == null
     }
 
     private fun setEditKeyState(key: String?) {
@@ -640,6 +648,7 @@ class MainActivity : Activity() {
         ).apply {
             alpha = 0f
             translationX = resources.displayMetrics.widthPixels / 5f
+            setImeBottom(imeBottomPx)
         }
         notesOverlay = view
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -722,7 +731,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
         }
     }
 
@@ -754,10 +763,7 @@ class MainActivity : Activity() {
             onBarMode = ::cycleBarMode,
             updateLabel = ::updateLabel,
             onUpdate = { updater.update() },
-            onTour = {
-                closeSettings(immediate = true)
-                openWelcome()
-            },
+            onPermissions = { openPermissions() },
             onGuide = {
                 closeSettings(immediate = true)
                 openCoach()
@@ -831,49 +837,16 @@ class MainActivity : Activity() {
         slideOut(view, immediate)
     }
 
-    private fun openChat(agent: String) {
-        val existing = chatOverlay
-        if (existing != null) {
-            if (existing.currentAgent != agent) {
-                closeChat(immediate = true)
-            } else {
-                return
-            }
-        }
+    private fun openChat(agent: String, threadId: String? = null) {
         setEditKeyState(null)
         hub.lastAgent = agent
-        val view = ChatView(
-            this, fonts, metro, hub, agent, topInsetPx, systemBottomPx,
-            onSetup = {
-                closeChat(immediate = true)
-                openAiSetup()
-            },
-            onAgent = { a ->
-                hub.lastAgent = a
-                if (resumed) hub.chatVisible = a
-                startView.invalidate()
-            }
-        ).apply {
-            alpha = 0f
-            translationX = resources.displayMetrics.widthPixels / 5f
-            setImeBottom(imeBottomPx)
-        }
-        chatOverlay = view
-        if (resumed) hub.chatVisible = agent
-        syncPagerScrollEnabled()
-        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        statusBarScrim.bringToFront()
-        view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
-        hub.status()
+        AiChatActivity.launch(this, agent, threadId)
     }
 
-    private fun closeChat(immediate: Boolean = false) {
-        val view = chatOverlay ?: return
-        chatOverlay = null
-        hub.chatVisible = null
-        view.hideKeyboard()
-        syncPagerScrollEnabled()
-        slideOut(view, immediate)
+    private fun handleUpdateIntent() {
+        closeAllOverlays()
+        openSettings()
+        updater.update()
     }
 
     private fun slideOut(view: View, immediate: Boolean) {
@@ -893,7 +866,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_TERMUX) hub.refresh()
-        if (requestCode == REQ_NOTIFY) welcomeOverlay?.refreshPerms()
+        if (requestCode == REQ_NOTIFY) {
+            welcomeOverlay?.refreshPerms()
+            permissionsOverlay?.refreshPerms()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -902,6 +878,7 @@ class MainActivity : Activity() {
         if (requestCode == REQ_HOME) {
             if (!LumoPerms.isHome(this)) ctrl.openHomeSettings()
             welcomeOverlay?.refreshPerms()
+            permissionsOverlay?.refreshPerms()
         }
     }
 
@@ -910,6 +887,8 @@ class MainActivity : Activity() {
         setEditKeyState(null)
         val view = WelcomeView(
             this, fonts, metro, topInsetPx, systemBottomPx,
+            onLight = ctrl::setLight,
+            onAccent = ctrl::setAccent,
             onPerm = { askPerm(it) },
             onDone = {
                 val prefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
@@ -936,6 +915,78 @@ class MainActivity : Activity() {
         slideOut(view, immediate = false)
     }
 
+    private fun openPermissions() {
+        if (permissionsOverlay != null) return
+        val view = PermissionsOverlayView(
+            this, fonts, metro, topInsetPx, systemBottomPx,
+            onPerm = { id ->
+                when (id) {
+                    LumoPerms.USAGE, LumoPerms.MEDIA, LumoPerms.UPDATES -> showPermissionGuide(id)
+                    else -> askPerm(id)
+                }
+            }
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        permissionsOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
+        view.animate().alpha(1f).translationX(0f).setDuration(300L).setInterpolator(MetroEase).start()
+    }
+
+    private fun closePermissions(immediate: Boolean = false) {
+        val view = permissionsOverlay ?: return
+        permissionsOverlay = null
+        syncPagerScrollEnabled()
+        slideOut(view, immediate)
+    }
+
+    private fun showPermissionGuide(id: String) {
+        closePermissionGuide()
+        val (title, steps, restricted, openLabel) = when (id) {
+            LumoPerms.USAGE -> Quad(
+                "turn on screen time",
+                "1. Tap \"open settings\" below.\n2. Find Lumo in the list and turn on usage access.\n\nYour usage stays on your phone.",
+                false,
+                "open usage access"
+            )
+            LumoPerms.MEDIA -> Quad(
+                "turn on now playing",
+                "1. Tap \"open settings\" below.\n2. Find Lumo under Notification access and turn it on so the music tile can see and control playback.",
+                true,
+                "open notification access"
+            )
+            else -> Quad(
+                "allow lumo updates",
+                "1. Tap \"open settings\" below.\n2. Turn on \"Allow from this source\" so Lumo can install its own updates in one tap.",
+                false,
+                "open install permission"
+            )
+        }
+        val view = PermissionGuideView(
+            this, fonts, metro, systemBottomPx,
+            title = title,
+            steps = steps,
+            restrictedHint = restricted,
+            openLabel = openLabel,
+            onOpen = { askPerm(id) },
+            onAppInfo = if (restricted) ({ LumoPerms.openAppInfo(this) }) else null,
+            onDismiss = { closePermissionGuide() }
+        )
+        permGuideOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun closePermissionGuide() {
+        val view = permGuideOverlay ?: return
+        permGuideOverlay = null
+        root.removeView(view)
+        syncPagerScrollEnabled()
+    }
+
     private fun navRect(i: Int): RectF? {
         if (!barShown || navBar.width == 0) return null
         val loc = IntArray(2)
@@ -953,41 +1004,38 @@ class MainActivity : Activity() {
     }
 
     private fun coachSteps(): List<CoachStep> {
-        val steps = ArrayList<CoachStep>()
+        val steps = ArrayList<CoachStep>(3)
         steps += CoachStep(
-            "this is start",
-            "your tiles live here. tap a tile to open it. hold a tile to move it, resize it or unpin it."
+            "hold any tile",
+            "tap a tile to open it. hold any tile to drag it, resize it, or unpin it. hold empty space for settings."
         )
         if (barShown) {
-            steps += CoachStep("add widgets", "notes, reminders, torch, clock, now playing and more.", target = { navRect(0) })
-            steps += CoachStep("all your apps", "every app from A to Z. you can also just swipe left.", target = { navRect(1) })
-            steps += CoachStep("search", "finds any app as you type.", target = { navRect(2) })
-        } else {
-            steps += CoachStep("all your apps", "swipe left on start to see every app from A to Z. your phone's home button always brings you back.")
-            steps += CoachStep("search", "finds any app as you type.", page = 1, target = { viewRect(appListView.searchTarget()) })
-            steps += CoachStep("add widgets", "notes, reminders, torch, clock, now playing and more.", page = 1, target = { viewRect(appListView.widgetsTarget()) })
-        }
-        steps += CoachStep(
-            "settings",
-            "dark or light, accent colour, rounded corners, ai mode and more. it's here in the app list, top right.",
-            page = 1,
-            target = { viewRect(appListView.settingsTarget()) }
-        )
-        steps += CoachStep(
-            "hold an app",
-            "in this list, hold any app to pin it to start, open its info or uninstall it.",
-            page = 1
-        )
-        if (!LumoPerms.isHome(this)) {
             steps += CoachStep(
-                "set lumo as your home?",
-                "then the home button always brings you back to start, and lumo stays open behind your apps. you can change this later in settings, default home.",
-                okLabel = "yes",
-                skipLabel = "not now",
-                onOk = { askPerm(LumoPerms.HOME) }
+                "add widgets",
+                "tap + for notes, reminders, torch, now playing, and AI assistant.",
+                target = { navRect(0) }
+            )
+            steps += CoachStep(
+                "all apps & settings",
+                "swipe left (or tap the centre button) for every app A–Z, search, and settings. hold any app to pin it.",
+                page = 1,
+                okLabel = "got it",
+                target = { viewRect(appListView.settingsTarget()) }
             )
         } else {
-            steps += CoachStep("you're all set", "you can replay this anytime from settings, guided tour.", okLabel = "done")
+            steps += CoachStep(
+                "widgets & search",
+                "swipe left on Start for all apps A–Z, search, and + to add widgets.",
+                page = 1,
+                target = { viewRect(appListView.widgetsTarget()) }
+            )
+            steps += CoachStep(
+                "settings & pinning",
+                "tap the gear for themes, updates, permissions and AI mode. hold any app in this list to pin it to Start.",
+                page = 1,
+                okLabel = "got it",
+                target = { viewRect(appListView.settingsTarget()) }
+            )
         }
         return steps
     }
@@ -1040,6 +1088,23 @@ class MainActivity : Activity() {
             }
             LumoPerms.USAGE -> LumoPerms.openSettings(this, Settings.ACTION_USAGE_ACCESS_SETTINGS)
             LumoPerms.MEDIA -> LumoPerms.openSettings(this, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            LumoPerms.UPDATES -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                LumoPerms.openSettings(this, Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true)
+            }
+            LumoPerms.NOTIFY -> {
+                if (!LumoPerms.hasNotify(this) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val prefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
+                    val asked = prefs.getBoolean(ASKED_NOTIFY, false)
+                    if (asked && !shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)) {
+                        LumoPerms.openNotificationSettings(this)
+                    } else {
+                        prefs.edit().putBoolean(ASKED_NOTIFY, true).apply()
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+                    }
+                } else {
+                    LumoPerms.openNotificationSettings(this)
+                }
+            }
             LumoPerms.REMIND -> when {
                 !LumoPerms.hasNotify(this) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
                     val prefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
@@ -1077,38 +1142,54 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(toastDismiss, 2200L)
     }
 
-    private fun closeAllOverlays() {
+    private fun closeAllOverlays(keepFirstWelcome: Boolean = false) {
         coachOverlay?.let {
             coachOverlay = null
             root.removeView(it)
             syncPagerScrollEnabled()
         }
+        val firstWelcome = keepFirstWelcome && !getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).getBoolean(WELCOME_DONE, false)
+        if (!firstWelcome) {
+            welcomeOverlay?.let {
+                welcomeOverlay = null
+                it.animate().cancel()
+                root.removeView(it)
+                syncPagerScrollEnabled()
+            }
+        }
+        closePermissionGuide()
+        closePermissions(immediate = true)
         closeMoreMenu()
         closeSettings(immediate = true)
         closeWidgets(immediate = true)
         closeNotes(immediate = true)
         closeReminders(immediate = true)
         closeAiSetup(immediate = true)
-        closeChat(immediate = true)
         setEditKeyState(null)
     }
 
     private fun handleBackNavigation() {
         when {
+            permGuideOverlay != null -> closePermissionGuide()
             coachOverlay != null -> coachOverlay?.back()
-            welcomeOverlay != null -> welcomeOverlay?.back()
+            welcomeOverlay != null -> {
+                if (welcomeOverlay?.back() == false && getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).getBoolean(WELCOME_DONE, false)) {
+                    closeWelcome()
+                }
+            }
             moreFor != null -> closeMoreMenu()
+            permissionsOverlay != null -> closePermissions()
             pickingAccent -> {
                 pickingAccent = false
                 settingsOverlay?.update(uiState.prefs, metro, false)
             }
             settingsOpen -> closeSettings()
             widgetsOpen -> closeWidgets()
-            chatOverlay != null -> closeChat()
             aiSetupOverlay != null -> closeAiSetup()
             remindersOverlay?.dismissMenu() == true -> Unit
             remindersOverlay?.closeEditor() == true -> Unit
             remindersOpen -> closeReminders()
+            notesOverlay?.dismissMenu() == true -> Unit
             noteId != null -> closeNoteEditor()
             notesOpen -> closeNotes()
             editKey != null -> setEditKeyState(null)
@@ -1125,20 +1206,18 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Updater.ACTION_UPDATE) {
+            handleUpdateIntent()
+            return
+        }
         if (intent.action == AiHub.ACTION_CHAT) {
-            closeAllOverlays()
-            if (pager.currentPage != 0) pager.setPage(0, animate = false)
-            openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent)
+            openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent, intent.getStringExtra(AiHub.EXTRA_THREAD))
             return
         }
         if (intent.action == AiHub.ACTION_SETUP) {
-            if (chatOverlay == null) {
-                closeAllOverlays()
-                if (pager.currentPage != 0) pager.setPage(0, animate = false)
-                openAiSetup()
-            } else {
-                hub.status()
-            }
+            closeAllOverlays()
+            if (pager.currentPage != 0) pager.setPage(0, animate = false)
+            openAiSetup()
             return
         }
         if (intent.action == ReminderRepository.ACTION_OPEN) {
@@ -1148,7 +1227,7 @@ class MainActivity : Activity() {
             return
         }
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
-            closeAllOverlays()
+            closeAllOverlays(keepFirstWelcome = true)
             appListView.reset()
             if (pager.currentPage != 0) pager.setPage(0, animate = true)
         }
@@ -1163,16 +1242,15 @@ class MainActivity : Activity() {
         mainHandler.post(widgetRefreshTick)
         mainHandler.removeCallbacks(prewarmAppList)
         mainHandler.postDelayed(prewarmAppList, 450L)
-        chatOverlay?.let { hub.chatVisible = it.currentAgent }
         if (aiSetupOverlay != null) hub.refresh()
         welcomeOverlay?.refreshPerms()
+        permissionsOverlay?.refreshPerms()
         updater.onResume()
         updater.checkIfDue()
     }
 
     override fun onPause() {
         resumed = false
-        hub.chatVisible = null
         startView.setResumed(false)
         mainHandler.removeCallbacks(widgetRefreshTick)
         mainHandler.removeCallbacks(prewarmAppList)
@@ -1198,11 +1276,14 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacksAndMessages(null)
         for (u in unsubs) u()
         unsubs.clear()
+        updater.close()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         }
         super.onDestroy()
     }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private companion object {
         const val NAV_BAR_DP = 48f

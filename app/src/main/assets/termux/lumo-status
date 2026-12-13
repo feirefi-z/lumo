@@ -17,6 +17,15 @@ if command -v agy >/dev/null 2>&1; then
     [ -s "$f" ] && auth=1
   done
   echo "antigravity_auth=$auth"
+  if [ "$auth" = 1 ]; then
+    models=$(timeout 12 agy models 2>/dev/null | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | awk '{
+      gsub(/^[*•\- ]+/, "");
+      if ($1 ~ /^[a-zA-Z0-9][a-zA-Z0-9._\/:-]+$/ && $1 !~ /^(Model|MODEL|ID|Name|Available|Usage|Flags|---)/) {
+        if (!seen[$1]++) print $1;
+      }
+    }' | head -n 16 | paste -sd ',' -)
+    [ -n "$models" ] && echo "antigravity_models=$models"
+  fi
 else
   echo "antigravity_installed=0"
 fi

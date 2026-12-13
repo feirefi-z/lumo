@@ -42,6 +42,9 @@ class RemindersTest {
         assertEquals(LocalDateTime.of(2026, 12, 10, 9, 0), at("run this morning").at)
         assertEquals(LocalDateTime.of(2026, 12, 9, 18, 0), at("this evening groceries").at)
         assertEquals(LocalDateTime.of(2026, 12, 11, 9, 0), at("submit form on friday").at)
+        assertEquals(LocalDateTime.of(2026, 12, 16, 9, 0), at("standup on wednesday").at)
+        assertEquals(LocalDateTime.of(2026, 12, 16, 9, 0), at("standup wednesday at 9am").at)
+        assertEquals(LocalDateTime.of(2026, 12, 9, 19, 0), at("dinner wednesday at 7").at)
         assertEquals(LocalDateTime.of(2026, 12, 9, 19, 0), at("tonight at 7").at)
     }
 

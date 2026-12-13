@@ -12,6 +12,16 @@ import kotlin.math.abs
 class MetroPagerView(context: Context) : ViewGroup(context) {
 
     var userScrollEnabled: Boolean = true
+        set(value) {
+            field = value
+            if (!value && (dragging || (width > 0 && scrollX != currentPage * width))) {
+                dragging = false
+                activePointerId = -1
+                velocityTracker?.recycle()
+                velocityTracker = null
+                setPage(currentPage, animate = true)
+            }
+        }
     var currentPage: Int = 0
         private set
     var onPageChanged: ((Int) -> Unit)? = null

@@ -36,7 +36,7 @@ class SettingsOverlayView(
     private val onBarMode: () -> Unit,
     private val updateLabel: () -> String,
     private val onUpdate: () -> Unit,
-    private val onTour: () -> Unit,
+    private val onPermissions: () -> Unit,
     private val onGuide: () -> Unit
 ) : FrameLayout(context) {
 
@@ -114,6 +114,7 @@ class SettingsOverlayView(
             includeFontPadding = false
         })
 
+        addSection(col, "APPEARANCE")
         bgSub = addItem(col, "background", if (prefs.light) "light" else "dark", false) { onLight(!prefs.light) }
         accentSub = addItem(col, "accent colour", prefs.accent, true) { onPicking(true) }
 
@@ -127,6 +128,7 @@ class SettingsOverlayView(
         }
         roundedState = rdLabel; roundedSwitch = rdSw
 
+        addSection(col, "START & CONTROLS")
         val (mtLabel, mtSw) = addToggle(col, "show more tiles", "fit three medium tiles across Start", prefs.moreTiles) {
             onMoreTiles(!prefs.moreTiles)
         }
@@ -137,6 +139,13 @@ class SettingsOverlayView(
         }
         hapticsState = hpLabel; hapticsSwitch = hpSw
 
+        barSub = addItem(col, "bottom bar", barLabel(), true) {
+            onBarMode()
+            barSub?.let { it.text = barLabel() }
+        }
+
+        addSection(col, "FEATURES")
+        addItem(col, "ai mode", "claude and antigravity on your phone", true) { onAiMode() }
         if (com.krnl.launcher.domain.WidgetKind.PAY.available) {
             upiSub = addItem(col, "payments app", upiLabel(), true) {
                 onUpiApp()
@@ -144,19 +153,14 @@ class SettingsOverlayView(
             }
         }
 
-        addItem(col, "ai mode", "claude and antigravity on your phone", true) { onAiMode() }
-        addItem(col, "default home", "make lumo your start screen", false) { onDefaultHome() }
-        barSub = addItem(col, "bottom bar", barLabel(), true) {
-            onBarMode()
-            barSub?.let { it.text = barLabel() }
-        updSub?.let { it.text = updateLabel() }
-        }
+        addSection(col, "SYSTEM")
         updSub = addItem(col, "updates", updateLabel(), true) {
             onUpdate()
             updSub?.let { it.text = updateLabel() }
         }
-        addItem(col, "guided tour", "a quick walk through every button", false) { onGuide() }
-        addItem(col, "tour and permissions", "how lumo works, and what it can use", false) { onTour() }
+        addItem(col, "permissions & setup", "screen time, now playing, notifications, updates", false) { onPermissions() }
+        addItem(col, "default home", "make lumo your start screen", false) { onDefaultHome() }
+        addItem(col, "guided tour", "a quick 3-step walk through Start", false) { onGuide() }
 
         col.addView(TextView(context).apply {
             text = "Selawik font © Microsoft, SIL Open Font License 1.1"
@@ -175,6 +179,7 @@ class SettingsOverlayView(
         accentSub?.setTextColor(metro.accent)
         upiSub?.let { it.text = upiLabel() }
         barSub?.let { it.text = barLabel() }
+        updSub?.let { it.text = updateLabel() }
         appColorsState?.text = if (prefs.appColors) "On" else "Off"
         appColorsSwitch?.setChecked(prefs.appColors, animate = true)
         roundedState?.text = if (prefs.rounded) "On" else "Off"
@@ -183,6 +188,16 @@ class SettingsOverlayView(
         moreTilesSwitch?.setChecked(prefs.moreTiles, animate = true)
         hapticsState?.text = if (prefs.haptics) "On" else "Off"
         hapticsSwitch?.setChecked(prefs.haptics, animate = true)
+    }
+
+    private fun addSection(parent: LinearLayout, label: String) {
+        parent.addView(TextView(context).apply {
+            text = label
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(metro.subtle)
+            setPadding(0, fonts.dpi(18f), 0, fonts.dpi(2f))
+        })
     }
 
     private fun addItem(parent: LinearLayout, title: String, sub: String, accentSub: Boolean, onTap: () -> Unit): TextView {

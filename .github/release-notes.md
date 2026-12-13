@@ -1,9 +1,13 @@
 A tiny Windows Phone style launcher for Android.
 
 ### New in this version
-- Moving tiles is smooth now, and other tiles slide out of the way while you drag.
-- Drag a tile to the top or bottom edge and Start scrolls, so tiles can go anywhere.
-- Vibration works on more phones, and the app list and bottom bar vibrate too.
+- AI Mode chat history: every conversation is saved and resumable, with a clean history drawer and long-press delete.
+- Model selection inside AI Mode for your Claude or Antigravity subscription, plus a refreshed chat UI with formatted replies and starter prompts.
+- Lumo AI now runs as its own app in Android's Recent Apps switcher so switching between apps and AI chat is effortless.
+- New update notifications: Lumo notifies you when a new version is out — tap to download and install in one step.
+- Simpler 2-step onboarding with live theme picking, a short 3-step Start tour, grouped settings, and step-by-step permission guides (including Android 13+ restricted-setting help).
+- Holding an app in search now hides the keyboard so pin / app info / uninstall options are always visible.
+- 23 bug fixes across app list prewarming, updater reliability, reminders scheduling, Termux bridge streaming, and light theme polish.
 
 ### Install
 1. Download `lumo-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.

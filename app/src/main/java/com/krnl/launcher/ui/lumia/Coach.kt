@@ -196,16 +196,16 @@ class CoachView(
         lp.rightMargin = side
         if (r != null && r.centerY() > h / 2f) {
             lp.gravity = Gravity.BOTTOM
-            lp.topMargin = 0
-            lp.bottomMargin = (h - r.top).toInt() + gap
+            lp.topMargin = topInsetPx + gap
+            lp.bottomMargin = maxOf((h - r.top).toInt() + gap, bottomInsetPx + gap)
         } else if (r != null) {
             lp.gravity = Gravity.TOP
-            lp.bottomMargin = 0
-            lp.topMargin = r.bottom.toInt() + gap
+            lp.bottomMargin = bottomInsetPx + gap
+            lp.topMargin = maxOf(r.bottom.toInt() + gap, topInsetPx + gap)
         } else {
             lp.gravity = Gravity.CENTER_VERTICAL
-            lp.topMargin = 0
-            lp.bottomMargin = 0
+            lp.topMargin = topInsetPx + gap
+            lp.bottomMargin = bottomInsetPx + gap
         }
         card.layoutParams = lp
     }
