@@ -354,6 +354,11 @@ class MainActivity : Activity() {
             mainHandler.post { openWelcome() }
         } else if (!welcomePrefs.getBoolean(COACH_DONE, false)) {
             mainHandler.postDelayed({ openCoach() }, 600L)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !LumoPerms.hasNotify(this) &&
+            !welcomePrefs.getBoolean(ASKED_NOTIFY_PROMPT, false)
+        ) {
+            mainHandler.postDelayed({ promptUpdateNotificationsOnce() }, 900L)
         }
     }
 
@@ -987,9 +992,25 @@ class MainActivity : Activity() {
         slideOut(view, immediate)
     }
 
+    private fun promptUpdateNotificationsOnce() {
+        if (!resumed || LumoPerms.hasNotify(this)) return
+        if (settingsOpen || widgetsOpen || notesOpen || remindersOpen ||
+            aiSetupOverlay != null || welcomeOverlay != null || permissionsOverlay != null ||
+            updateOverlay != null || coachOverlay != null || permGuideOverlay != null
+        ) return
+        getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).edit().putBoolean(ASKED_NOTIFY_PROMPT, true).apply()
+        showPermissionGuide(LumoPerms.NOTIFY)
+    }
+
     private fun showPermissionGuide(id: String) {
         closePermissionGuide()
         val (title, steps, restricted, openLabel) = when (id) {
+            LumoPerms.NOTIFY -> Quad(
+                "get update notifications",
+                "Allow notifications so Lumo can let you know whenever a new version is out, and alert you for reminders or AI replies.",
+                false,
+                "allow notifications"
+            )
             LumoPerms.USAGE -> Quad(
                 "turn on screen time",
                 "1. Tap \"open settings\" below.\n2. Find Lumo in the list and turn on usage access.\n\nYour usage stays on your phone.",
@@ -1340,6 +1361,7 @@ class MainActivity : Activity() {
         const val WELCOME_PREFS = "lumo_welcome"
         const val WELCOME_DONE = "done"
         const val ASKED_NOTIFY = "asked_notify"
+        const val ASKED_NOTIFY_PROMPT = "asked_notify_prompt"
         const val COACH_DONE = "coach_done"
         const val UI_PREFS = "lumo_ui"
         const val BAR_MODE = "bar_mode"

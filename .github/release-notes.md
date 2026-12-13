@@ -2,7 +2,7 @@ A tiny Windows Phone style launcher for Android.
 
 ### New in this version
 - Restyled AI Mode (chat header, inline model selector, full-screen model picker, starter prompts, and chat history) to match Lumo's pure Lumia Metro aesthetic.
-- Dedicated Updates screen with live changelog, APK size, download progress bar, and one-tap update notification toggle.
+- Dedicated Updates screen with live changelog, APK size, download progress bar, and one-time prompt asking existing users to enable update notifications.
 - Fixed AI Mode launch crash and kept Claude & Antigravity ready instantly across restarts.
 - Lumo AI appears as its own app in Android's Recent Apps switcher.
 
