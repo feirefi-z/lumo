@@ -18,6 +18,15 @@ class UpdaterTest {
     }
 
     @Test
+    fun assetPrefixMatchingSeparatesLauncherAndAi() {
+        assertTrue(Updater.matchesAsset("lumo-v1.0.8.apk", "lumo-"))
+        assertFalse(Updater.matchesAsset("lumo-ai-v1.0.8.apk", "lumo-"))
+        assertTrue(Updater.matchesAsset("lumo-ai-v1.0.8.apk", "lumo-ai-"))
+        assertFalse(Updater.matchesAsset("lumo-v1.0.8.apk", "lumo-ai-"))
+        assertFalse(Updater.matchesAsset("lumo-ai-v1.0.8.txt", "lumo-ai-"))
+    }
+
+    @Test
     fun parseReleaseNotesExtractsNewSectionBullets() {
         val raw = """
             A tiny Windows Phone style launcher.

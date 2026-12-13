@@ -4,7 +4,7 @@ agent="$1"
 CHAT="install-$agent"
 TOKEN=$(cat "$HOME/.lumo/token")
 ev() {
-  am broadcast -n "$LUMO_PKG/.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_EVENT" \
+  am broadcast -n "$LUMO_PKG/com.krnl.launcher.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_EVENT" \
     --es t "$TOKEN" --es chat "$CHAT" --es k "$1" --es b "$2" >/dev/null 2>&1
 }
 termux-wake-lock >/dev/null 2>&1

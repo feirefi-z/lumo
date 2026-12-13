@@ -12,14 +12,14 @@ class AiBridgeReceiver : BroadcastReceiver() {
         val given = intent.getStringExtra("t") ?: return
         if (!MessageDigest.isEqual(given.toByteArray(), hub.token.toByteArray())) return
         when (intent.action) {
-            ACTION_CMD -> {
+            ACTION_CMD, "${context.packageName}.AI_CMD" -> {
                 val id = intent.getStringExtra("id")?.takeIf { ID.matches(it) } ?: return
                 val cmd = intent.getStringExtra("c").orEmpty().trim().lowercase()
                 val args = intent.getStringExtra("a").orEmpty().split('\u001f').dropLastWhile { it.isEmpty() }
                 val who = intent.getStringExtra("who").orEmpty().ifBlank { "an agent" }.take(24)
                 hub.onCommand(id, cmd, args, who)
             }
-            ACTION_EVENT -> {
+            ACTION_EVENT, "${context.packageName}.AI_EVENT" -> {
                 val chat = intent.getStringExtra("chat").orEmpty()
                 val kind = intent.getStringExtra("k").orEmpty()
                 val body = intent.getStringExtra("b").orEmpty()

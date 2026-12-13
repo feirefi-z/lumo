@@ -20,7 +20,7 @@ case "$cmd" in
   tap|hold|url) limit=110 ;;
   wait) limit=$(( ${2:-10} + 30 )) ;;
 esac
-am broadcast -n "$LUMO_PKG/.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_CMD" \
+am broadcast -n "$LUMO_PKG/com.krnl.launcher.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_CMD" \
   --es t "$token" --es id "$id" --es c "$cmd" --es a "$joined" --es who "${LUMO_AGENT:-an agent}" >/dev/null 2>&1 \
   || { echo "lumo: could not reach Lumo" >&2; exit 3; }
 f="$inbox/$id"

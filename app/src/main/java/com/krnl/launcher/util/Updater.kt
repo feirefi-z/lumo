@@ -15,8 +15,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import com.krnl.launcher.MainActivity
+import com.krnl.launcher.AppEntryPoints
 import com.krnl.launcher.R
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -251,11 +252,16 @@ class Updater(context: Context, private val executor: ExecutorService) {
         set(if (info != null) State.Available(info) else State.Idle)
     }
 
-    private fun fetchLatest(): ReleaseInfo? =
-        runCatching { fetchFromApi() }.getOrNull() ?: fetchFromRedirect()
+    private fun fetchLatest(): ReleaseInfo? {
+        val api = runCatching { fetchFromApi() }.getOrNull()
+        if (api != null) return api.release
+        return if (AppEntryPoints.IS_STANDALONE_AI) error("couldn't reach github") else fetchFromRedirect()
+    }
 
-    private fun fetchFromApi(): ReleaseInfo? {
-        val conn = URL(API_LATEST).openConnection() as HttpURLConnection
+    private data class ApiFetch(val release: ReleaseInfo?)
+
+    private fun fetchFromApi(): ApiFetch? {
+        val conn = URL(API_RELEASES).openConnection() as HttpURLConnection
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
         conn.setRequestProperty("User-Agent", "lumo-launcher")
@@ -263,26 +269,38 @@ class Updater(context: Context, private val executor: ExecutorService) {
         try {
             if (conn.responseCode != 200) return null
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val tag = json.optString("tag_name").trim()
-            if (tag.isEmpty()) return null
-            val notes = json.optString("body").trim()
-            var apkUrl = "$DOWNLOAD/$tag/lumo-$tag.apk"
-            var size = 0L
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
+            val list = JSONArray(body)
+            val prefix = AppEntryPoints.APK_PREFIX
+            for (r in 0 until list.length()) {
+                val json = list.optJSONObject(r) ?: continue
+                if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) continue
+                val tag = json.optString("tag_name").trim()
+                if (tag.isEmpty()) continue
+                val notes = json.optString("body").trim()
+                val exactName = "${prefix}${tag}.apk"
+                val assets = json.optJSONArray("assets") ?: continue
+                var matchedUrl: String? = null
+                var matchedSize = 0L
                 for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
+                    val a = assets.optJSONObject(i) ?: continue
                     val name = a.optString("name")
-                    if (name.endsWith(".apk")) {
-                        val u = a.optString("browser_download_url")
-                        if (u.isNotBlank()) apkUrl = u
-                        size = a.optLong("size", 0L)
+                    val u = a.optString("browser_download_url")
+                    if (u.isBlank()) continue
+                    if (name == exactName) {
+                        matchedUrl = u
+                        matchedSize = a.optLong("size", 0L)
                         break
                     }
+                    if (matchedUrl == null && matchesAsset(name, prefix)) {
+                        matchedUrl = u
+                        matchedSize = a.optLong("size", 0L)
+                    }
+                }
+                if (matchedUrl != null) {
+                    return ApiFetch(ReleaseInfo(tag.removePrefix("v"), matchedUrl, notes, matchedSize))
                 }
             }
-            return ReleaseInfo(tag.removePrefix("v"), apkUrl, notes, size)
+            return ApiFetch(null)
         } finally {
             conn.disconnect()
         }
@@ -300,7 +318,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
             val location = conn.getHeaderField("Location") ?: return null
             val tag = location.substringAfterLast("/tag/", "").substringBefore('?')
             if (tag.isEmpty()) return null
-            return ReleaseInfo(tag.removePrefix("v"), "$DOWNLOAD/$tag/lumo-$tag.apk")
+            return ReleaseInfo(tag.removePrefix("v"), "$DOWNLOAD/$tag/${AppEntryPoints.APK_PREFIX}$tag.apk")
         } finally {
             conn.disconnect()
         }
@@ -368,13 +386,13 @@ class Updater(context: Context, private val executor: ExecutorService) {
         } else {
             "Tap to download and install Lumo v${info.version}."
         }
-        val open = Intent(app, MainActivity::class.java)
+        val open = Intent(app, AppEntryPoints.updateActivity())
             .setAction(ACTION_UPDATE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(app, NOTIFY_ID, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(app))
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("Lumo v${info.version} is ready")
+            .setContentTitle("${AppEntryPoints.APP_TITLE} v${info.version} is ready")
             .setContentText(summary.take(180))
             .setStyle(Notification.BigTextStyle().bigText(bigText.take(900)))
             .setContentIntent(pi)
@@ -405,7 +423,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
 
     companion object {
         const val ACTION_UPDATE = "com.krnl.launcher.ACTION_UPDATE"
-        private const val API_LATEST = "https://api.github.com/repos/galawaydude/lumo/releases/latest"
+        private const val API_RELEASES = "https://api.github.com/repos/galawaydude/lumo/releases?per_page=15"
         private const val LATEST = "https://github.com/galawaydude/lumo/releases/latest"
         private const val DOWNLOAD = "https://github.com/galawaydude/lumo/releases/download"
         private const val ACTION_STATUS = "com.krnl.launcher.UPDATE_STATUS"
@@ -420,6 +438,12 @@ class Updater(context: Context, private val executor: ExecutorService) {
         private const val NOTIFY_ID = 7400
         private const val CHECK_EVERY_MS = 12L * 60 * 60 * 1000
         private const val RETRY_BACKOFF_MS = 15L * 60 * 1000
+
+        fun matchesAsset(name: String, prefix: String): Boolean {
+            if (!name.startsWith(prefix) || !name.endsWith(".apk")) return false
+            if (prefix == "lumo-" && name.startsWith("lumo-ai-")) return false
+            return true
+        }
 
         fun newer(a: String, b: String): Boolean {
             val x = a.split('.').map { it.toIntOrNull() ?: 0 }

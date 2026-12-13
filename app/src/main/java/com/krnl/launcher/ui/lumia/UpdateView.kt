@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.krnl.launcher.AppEntryPoints
 import com.krnl.launcher.util.ReleaseInfo
 import com.krnl.launcher.util.Updater
 
@@ -68,8 +69,9 @@ class UpdateOverlayView(
             setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, bottomInsetPx + side * 2)
         }
 
+        val appTitle = AppEntryPoints.APP_TITLE
         col.addView(TextView(context).apply {
-            text = "LUMO"
+            text = appTitle.uppercase()
             typeface = fonts.semibold
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(metro.fg)
@@ -95,7 +97,7 @@ class UpdateOverlayView(
         val info: ReleaseInfo? = updater.latestInfo
         when (val st = state) {
             is Updater.State.Checking -> {
-                addCard(col, "checking github…", "looking for a newer version of Lumo", accentBar = true)
+                addCard(col, "checking github…", "looking for a newer version of $appTitle", accentBar = true)
             }
             is Updater.State.Available -> {
                 renderReleaseCard(col, st.info, side)
@@ -109,7 +111,7 @@ class UpdateOverlayView(
                 if (info != null) renderReleaseCard(col, info, side)
                 addCard(
                     col,
-                    "allow lumo to install updates",
+                    "allow ${appTitle.lowercase()} to install updates",
                     "Tap the button below, turn on \"Allow from this source\", then come back — the update installs automatically.",
                     accentBar = true
                 )
@@ -130,7 +132,7 @@ class UpdateOverlayView(
                 addCard(
                     col,
                     "✓  you're up to date",
-                    "Lumo v${updater.current} is the latest release.",
+                    "$appTitle v${updater.current} is the latest release.",
                     accentBar = false
                 )
                 addOutlineButton(col, "check for updates", side) { updater.check() }
@@ -199,7 +201,7 @@ class UpdateOverlayView(
             setTextColor(metro.accent)
         })
         inner.addView(TextView(context).apply {
-            text = "Lumo v${info.version}"
+            text = "${AppEntryPoints.APP_TITLE} v${info.version}"
             typeface = fonts.light
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
             setTextColor(metro.fg)

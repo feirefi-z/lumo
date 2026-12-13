@@ -65,7 +65,8 @@ class AiSetupView(
     private var bottomInsetPx: Int,
     private val onRequestPermission: () -> Unit,
     private val onOpenChat: (String) -> Unit,
-    private val onToast: (String) -> Unit
+    private val onToast: (String) -> Unit,
+    private val onSettings: (() -> Unit)? = null
 ) : FrameLayout(context) {
 
     private var st: AiState = hub.state.value
@@ -105,7 +106,38 @@ class AiSetupView(
             orientation = LinearLayout.VERTICAL
             setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, bottomInsetPx + side * 2)
         }
-        header(context, fonts, metro, col, "LUMO", "ai mode", side)
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(TextView(context).apply {
+            text = "LUMO"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.fg)
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        if (onSettings != null) {
+            topRow.addView(TextView(context).apply {
+                text = "settings"
+                typeface = fonts.semibold
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(metro.accent)
+                setPadding(fonts.dpi(10f), fonts.dpi(6f), 0, fonts.dpi(6f))
+                isClickable = true
+                setOnClickListener { onSettings.invoke() }
+            })
+        }
+        col.addView(topRow)
+        col.addView(TextView(context).apply {
+            text = "ai mode"
+            typeface = fonts.light
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
+            letterSpacing = -1f / 56f
+            setTextColor(metro.fg)
+            translationX = -fonts.dp(2f)
+            setPadding(0, fonts.dpi(2f), 0, side)
+            includeFontPadding = false
+        })
 
         col.addView(TextView(context).apply {
             text = "Run Claude Code and Antigravity on this phone with your own accounts. They live in Termux, can search the web, and can use your phone for you when you ask."
@@ -296,7 +328,8 @@ class ChatView(
     private var bottomInsetPx: Int,
     private val onSetup: () -> Unit,
     private val onAgent: (String) -> Unit,
-    private val onToast: (String) -> Unit = {}
+    private val onToast: (String) -> Unit = {},
+    private val onSettings: (() -> Unit)? = null
 ) : FrameLayout(context) {
 
     private var st: AiState = hub.state.value
@@ -997,6 +1030,20 @@ class ChatView(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(metro.fg)
         }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        if (onSettings != null) {
+            topRow.addView(TextView(context).apply {
+                text = "settings"
+                typeface = fonts.semibold
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(metro.subtle)
+                setPadding(fonts.dpi(10f), fonts.dpi(6f), fonts.dpi(10f), fonts.dpi(6f))
+                isClickable = true
+                setOnClickListener {
+                    closeHistory()
+                    onSettings.invoke()
+                }
+            })
+        }
         topRow.addView(TextView(context).apply {
             text = "ai setup"
             typeface = fonts.semibold

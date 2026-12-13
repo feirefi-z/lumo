@@ -23,7 +23,11 @@
 </p>
 
 ## Install
-Download the latest APK from [Releases](https://github.com/galawaydude/lumo/releases/latest). Will push to the Play Store once it's a bit more stable.
+Download the latest APK from [Releases](https://github.com/galawaydude/lumo/releases/latest):
+- **`lumo-*.apk`** — full Lumia launcher (includes AI mode).
+- **`lumo-ai-*.apk`** — standalone **Lumo AI** app if you only want AI mode without changing your launcher.
+
+Will push to the Play Store once it's a bit more stable.
 
 The installation process is a bit janked, ask some AI to help.
 
@@ -52,5 +56,5 @@ Optional: nothing runs until you set it up from **ai mode** in settings. Lumo it
 
 ## Build
 ```bash
-./gradlew testDebugUnitTest assembleDebug assembleRelease
+./gradlew testLauncherDebugUnitTest testAiDebugUnitTest assembleLauncherRelease assembleAiRelease
 ```

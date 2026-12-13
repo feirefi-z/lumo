@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 . "$HOME/.lumo/env"
 back() {
-  am start -n "$LUMO_PKG/.MainActivity" -a "$LUMO_PKG.AI_SETUP" >/dev/null 2>&1
+  am start -n "$LUMO_PKG/${LUMO_SETUP_ACTIVITY:-com.krnl.launcher.MainActivity}" -a "$LUMO_PKG.AI_SETUP" >/dev/null 2>&1
 }
 clear
 case "$1" in

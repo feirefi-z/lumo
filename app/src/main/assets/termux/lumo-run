@@ -17,7 +17,7 @@ echo $$ > "$run/$CHAT.pid"
 seq=0
 ev() {
   seq=$((seq + 1))
-  am broadcast -n "$LUMO_PKG/.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_EVENT" \
+  am broadcast -n "$LUMO_PKG/com.krnl.launcher.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_EVENT" \
     --es t "$TOKEN" --es chat "$CHAT" --es k "$1" --es b "$2" --ei n "$seq" >/dev/null 2>&1
 }
 done_sent=0

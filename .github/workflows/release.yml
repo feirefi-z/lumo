@@ -9,8 +9,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to release, like v1.0.0"
+        description: "Tag to release, like v1.0.8"
         required: true
+      target:
+        description: "Which APK(s) to build"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - both
+          - launcher
+          - ai
 
 permissions:
   contents: write
@@ -23,6 +32,46 @@ jobs:
       BUILD_TOOLS: "37.0.0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide build targets
+        id: targets
+        run: |
+          TARGET="${{ github.event.inputs.target || 'auto' }}"
+          BUILD_LAUNCHER=true
+          BUILD_AI=true
+          if [ "$TARGET" = "ai" ]; then
+            BUILD_LAUNCHER=false
+            BUILD_AI=true
+          elif [ "$TARGET" = "launcher" ]; then
+            BUILD_LAUNCHER=true
+            BUILD_AI=false
+          elif [ "$TARGET" = "both" ]; then
+            BUILD_LAUNCHER=true
+            BUILD_AI=true
+          elif [ "${{ github.ref_type }}" = "tag" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            PREV=$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n1 || true)
+            if [ -n "$PREV" ]; then
+              if ! git diff --name-only "$PREV" "$GITHUB_SHA" -- \
+                app/src/ai/ \
+                app/src/main/java/com/krnl/launcher/ai/ \
+                app/src/main/assets/termux/ \
+                app/src/main/java/com/krnl/launcher/ui/lumia/Ai.kt \
+                app/src/main/java/com/krnl/launcher/ui/lumia/UpdateView.kt \
+                app/src/main/java/com/krnl/launcher/ui/lumia/Theme.kt \
+                app/src/main/java/com/krnl/launcher/ui/lumia/Glyphs.kt \
+                app/src/main/java/com/krnl/launcher/ui/lumia/Motion.kt \
+                app/src/main/java/com/krnl/launcher/util/Updater.kt \
+                app/src/main/AndroidManifest.xml \
+                app/src/main/res/ | grep -q .; then
+                BUILD_AI=false
+              fi
+            fi
+          fi
+          echo "launcher=$BUILD_LAUNCHER" >> "$GITHUB_OUTPUT"
+          echo "ai=$BUILD_AI" >> "$GITHUB_OUTPUT"
+          echo "Targets: launcher=$BUILD_LAUNCHER ai=$BUILD_AI"
 
       - uses: actions/setup-java@v4
         with:
@@ -35,7 +84,15 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$BUILD_TOOLS" > /dev/null
 
       - name: Test and build
-        run: ./gradlew testDebugUnitTest assembleRelease
+        run: |
+          TASKS=""
+          if [ "${{ steps.targets.outputs.launcher }}" = "true" ]; then
+            TASKS="$TASKS testLauncherDebugUnitTest assembleLauncherRelease"
+          fi
+          if [ "${{ steps.targets.outputs.ai }}" = "true" ]; then
+            TASKS="$TASKS testAiDebugUnitTest assembleAiRelease"
+          fi
+          ./gradlew $TASKS
 
       - name: Sign
         env:
@@ -46,11 +103,20 @@ jobs:
         run: |
           BT="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          "$BT/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out "lumo-$TAG.apk" "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify "lumo-$TAG.apk"
+          if [ "${{ steps.targets.outputs.launcher }}" = "true" ]; then
+            "$BT/zipalign" -f -p 4 app/build/outputs/apk/launcher/release/app-launcher-release-unsigned.apk "$RUNNER_TEMP/launcher-aligned.apk"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+              --out "lumo-$TAG.apk" "$RUNNER_TEMP/launcher-aligned.apk"
+            "$BT/apksigner" verify "lumo-$TAG.apk"
+          fi
+          if [ "${{ steps.targets.outputs.ai }}" = "true" ]; then
+            "$BT/zipalign" -f -p 4 app/build/outputs/apk/ai/release/app-ai-release-unsigned.apk "$RUNNER_TEMP/ai-aligned.apk"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+              --out "lumo-ai-$TAG.apk" "$RUNNER_TEMP/ai-aligned.apk"
+            "$BT/apksigner" verify "lumo-ai-$TAG.apk"
+          fi
           rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Keep test build
@@ -58,7 +124,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lumo-dev
-          path: lumo-dev.apk
+          path: |
+            lumo-dev.apk
+            lumo-ai-dev.apk
           retention-days: 7
 
       - name: Publish release
@@ -66,8 +134,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          APKS=()
+          [ "${{ steps.targets.outputs.launcher }}" = "true" ] && APKS+=("lumo-$TAG.apk")
+          [ "${{ steps.targets.outputs.ai }}" = "true" ] && APKS+=("lumo-ai-$TAG.apk")
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "lumo-$TAG.apk" --clobber
+            gh release upload "$TAG" "${APKS[@]}" --clobber
           else
-            gh release create "$TAG" "lumo-$TAG.apk" --title "Lumo $TAG" --notes-file .github/release-notes.md --target "$GITHUB_SHA"
+            gh release create "$TAG" "${APKS[@]}" --title "Lumo $TAG" --notes-file .github/release-notes.md --target "$GITHUB_SHA"
           fi

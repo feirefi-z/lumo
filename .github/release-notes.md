@@ -1,15 +1,16 @@
-A tiny Windows Phone style launcher for Android.
+A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- Restyled AI Mode (chat header, inline model selector, full-screen model picker, starter prompts, and chat history) to match Lumo's pure Lumia Metro aesthetic.
-- Dedicated Updates screen with live changelog, APK size, download progress bar, and one-time prompt asking existing users to enable update notifications.
-- Fixed AI Mode launch crash and kept Claude & Antigravity ready instantly across restarts.
-- Lumo AI appears as its own app in Android's Recent Apps switcher.
+- **Standalone Lumo AI APK (`lumo-ai-*.apk`):** use AI Mode (Claude & Antigravity phone control, chat history, model picker, dark/light Metro theme, and self-updates) alongside any Android launcher without installing Lumo as your home screen.
+- Both `lumo-*.apk` (full launcher + AI Mode) and `lumo-ai-*.apk` (standalone AI Mode) update themselves directly from GitHub Releases.
+
+### Which APK to download
+- **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).
+- **`lumo-ai-*.apk`** — Standalone Lumo AI app only (works with your existing launcher, no launcher permissions).
 
 ### Install
-1. Download `lumo-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.
-2. Open Lumo. A short tour shows how it works and asks for a few optional permissions.
-3. Make Lumo your default home screen from the tour, or later from settings.
+1. Download `lumo-*.apk` or `lumo-ai-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.
+2. Open the app and follow the short setup flow.
 
 ### What's inside
 - Start screen with live tiles you can move, resize and unpin.

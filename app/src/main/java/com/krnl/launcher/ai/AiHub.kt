@@ -12,6 +12,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.krnl.launcher.AppEntryPoints
 import com.krnl.launcher.R
 import com.krnl.launcher.util.StateHolder
 import org.json.JSONArray
@@ -720,7 +721,7 @@ class AiHub private constructor(private val app: Context) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Assistant", NotificationManager.IMPORTANCE_DEFAULT))
         }
         val last = thread.lines.lastOrNull { it.role == 'a' || it.role == 'e' }?.text ?: "done"
-        val open = Intent(app, AiChatActivity::class.java)
+        val open = Intent(app, AppEntryPoints.chatActivity())
             .setAction(ACTION_CHAT)
             .putExtra(EXTRA_AGENT, thread.agent)
             .putExtra(EXTRA_THREAD, thread.id)
@@ -749,6 +750,11 @@ class AiHub private constructor(private val app: Context) {
         }
         for (b in BIN_FILES) file("\$L/bin/$b", b)
         file("\$L/env", "env")
+        sb.append("printf '\\nexport LUMO_PKG=%s\\nexport LUMO_SETUP_ACTIVITY=%s\\n' '")
+            .append(app.packageName)
+            .append("' '")
+            .append(AppEntryPoints.setupActivity().name)
+            .append("' >> \"\$L/env\"\n")
         file("\$L/HELP", "HELP")
         file("\$L/claude.jq", "claude.jq")
         file("\$L/agy.jq", "agy.jq")

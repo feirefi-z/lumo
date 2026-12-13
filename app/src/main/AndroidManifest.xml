@@ -6,21 +6,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
-    <uses-permission
-        android:name="android.permission.SCHEDULE_EXACT_ALARM"
-        android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
-    <uses-permission
-        android:name="android.permission.PACKAGE_USAGE_STATS"
-        tools:ignore="ProtectedPermissions" />
 
     <application
-        android:name=".KrnlApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -28,63 +17,22 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.KrnlLauncher">
 
-        <activity
-            android:name=".MainActivity"
-            android:clearTaskOnLaunch="true"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:hardwareAccelerated="false"
-            android:launchMode="singleTask"
-            android:resizeableActivity="true"
-            android:stateNotNeeded="true"
-            android:windowSoftInputMode="adjustResize">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".ai.AiChatActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
-            android:excludeFromRecents="false"
-            android:exported="false"
-            android:hardwareAccelerated="false"
-            android:label="Lumo AI"
-            android:launchMode="singleTask"
-            android:resizeableActivity="true"
-            android:taskAffinity="com.krnl.launcher.ai"
-            android:windowSoftInputMode="adjustResize" />
-
         <receiver
-            android:name=".data.repository.ReminderReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".ai.AiBridgeReceiver"
+            android:name="com.krnl.launcher.ai.AiBridgeReceiver"
             android:exported="true"
             tools:ignore="ExportedReceiver">
             <intent-filter>
-                <action android:name="com.krnl.launcher.AI_CMD" />
-                <action android:name="com.krnl.launcher.AI_EVENT" />
+                <action android:name="${applicationId}.AI_CMD" />
+                <action android:name="${applicationId}.AI_EVENT" />
             </intent-filter>
         </receiver>
 
         <receiver
-            android:name=".ai.TermuxResultReceiver"
+            android:name="com.krnl.launcher.ai.TermuxResultReceiver"
             android:exported="false" />
 
         <service
-            android:name=".ai.PhoneControlService"
+            android:name="com.krnl.launcher.ai.PhoneControlService"
             android:exported="false"
             android:label="@string/control_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -94,16 +42,6 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/lumo_control" />
-        </service>
-
-        <service
-            android:name=".media.KrnlMediaListenerService"
-            android:exported="true"
-            android:label="Lumo now playing"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
         </service>
 
     </application>

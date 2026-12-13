@@ -18,6 +18,18 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("launcher") {
+            dimension = "edition"
+            applicationId = "com.krnl.launcher"
+        }
+        create("ai") {
+            dimension = "edition"
+            applicationId = "com.krnl.lumo.ai"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
