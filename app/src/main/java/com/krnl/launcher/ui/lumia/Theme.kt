@@ -32,7 +32,8 @@ val Accents: List<Accent> = listOf(
     Accent("olive", 0xFF6D8764.toInt()),
     Accent("steel", 0xFF647687.toInt()),
     Accent("mauve", 0xFF76608A.toInt()),
-    Accent("taupe", 0xFF87794E.toInt())
+    Accent("taupe", 0xFF87794E.toInt()),
+    Accent("fall", 0xFFA85832.toInt())
 )
 
 fun accentFor(name: String): Accent = Accents.firstOrNull { it.name == name } ?: Accents[5]
