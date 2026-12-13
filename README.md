@@ -25,7 +25,7 @@
 ## Install
 Download the latest APK from [Releases](https://github.com/galawaydude/lumo/releases/latest):
 - **`lumo-*.apk`** — full Lumia launcher (includes AI mode).
-- **`lumo-ai-*.apk`** — standalone **Lumo AI** app if you only want AI mode without changing your launcher.
+- **`standalone-lumo-ai-*.apk`** — standalone **Lumo AI** app if you only want AI mode without changing your launcher.
 
 Will push to the Play Store once it's a bit more stable.
 

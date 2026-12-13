@@ -2,14 +2,14 @@ A tiny Windows Phone style launcher for Android — now also available as a stan
 
 ### New in this version
 - Added new **fall** (`#A85832`) Metro accent colour.
-- Standalone **Lumo AI** APK (`lumo-ai-*.apk`) and smart update checks (launcher-only updates won't nag standalone Lumo AI users).
+- Standalone **Lumo AI** APK (`standalone-lumo-ai-*.apk`) and smart update checks (launcher-only updates won't nag standalone Lumo AI users).
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).
-- **`lumo-ai-*.apk`** — Standalone Lumo AI app only (works with your existing launcher, no launcher permissions).
+- **`standalone-lumo-ai-*.apk`** — Standalone Lumo AI app only (works with your existing launcher, no launcher permissions).
 
 ### Install
-1. Download `lumo-*.apk` or `lumo-ai-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.
+1. Download `lumo-*.apk` or `standalone-lumo-ai-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.
 2. Open the app and follow the short setup flow.
 
 ### What's inside

@@ -19,11 +19,12 @@ class UpdaterTest {
 
     @Test
     fun assetPrefixMatchingSeparatesLauncherAndAi() {
-        assertTrue(Updater.matchesAsset("lumo-v1.0.8.apk", "lumo-"))
-        assertFalse(Updater.matchesAsset("lumo-ai-v1.0.8.apk", "lumo-"))
-        assertTrue(Updater.matchesAsset("lumo-ai-v1.0.8.apk", "lumo-ai-"))
-        assertFalse(Updater.matchesAsset("lumo-v1.0.8.apk", "lumo-ai-"))
-        assertFalse(Updater.matchesAsset("lumo-ai-v1.0.8.txt", "lumo-ai-"))
+        assertTrue(Updater.matchesAsset("lumo-v1.0.9.apk", "lumo-"))
+        assertFalse(Updater.matchesAsset("standalone-lumo-ai-v1.0.9.apk", "lumo-"))
+        assertFalse(Updater.matchesAsset("lumo-ai-v1.0.9.apk", "lumo-"))
+        assertTrue(Updater.matchesAsset("standalone-lumo-ai-v1.0.9.apk", "standalone-lumo-ai-"))
+        assertFalse(Updater.matchesAsset("lumo-v1.0.9.apk", "standalone-lumo-ai-"))
+        assertFalse(Updater.matchesAsset("standalone-lumo-ai-v1.0.9.txt", "standalone-lumo-ai-"))
     }
 
     @Test

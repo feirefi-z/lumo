@@ -114,8 +114,8 @@ jobs:
             "$BT/zipalign" -f -p 4 app/build/outputs/apk/ai/release/app-ai-release-unsigned.apk "$RUNNER_TEMP/ai-aligned.apk"
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
               --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
-              --out "lumo-ai-$TAG.apk" "$RUNNER_TEMP/ai-aligned.apk"
-            "$BT/apksigner" verify "lumo-ai-$TAG.apk"
+              --out "standalone-lumo-ai-$TAG.apk" "$RUNNER_TEMP/ai-aligned.apk"
+            "$BT/apksigner" verify "standalone-lumo-ai-$TAG.apk"
           fi
           rm -f "$RUNNER_TEMP/release.jks"
 
@@ -126,7 +126,7 @@ jobs:
           name: lumo-dev
           path: |
             lumo-dev.apk
-            lumo-ai-dev.apk
+            standalone-lumo-ai-dev.apk
           retention-days: 7
 
       - name: Publish release
@@ -136,7 +136,7 @@ jobs:
         run: |
           APKS=()
           [ "${{ steps.targets.outputs.launcher }}" = "true" ] && APKS+=("lumo-$TAG.apk")
-          [ "${{ steps.targets.outputs.ai }}" = "true" ] && APKS+=("lumo-ai-$TAG.apk")
+          [ "${{ steps.targets.outputs.ai }}" = "true" ] && APKS+=("standalone-lumo-ai-$TAG.apk")
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "${APKS[@]}" --clobber
           else
