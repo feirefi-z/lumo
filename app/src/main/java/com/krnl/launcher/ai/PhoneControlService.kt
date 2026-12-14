@@ -25,6 +25,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.krnl.launcher.detox.DetoxHub
+import com.krnl.launcher.domain.DetoxLogic
+import com.krnl.launcher.domain.DetoxMatch
 import com.krnl.launcher.domain.FuzzyMatcher
 import com.krnl.launcher.ui.lumia.MetroFonts
 import java.io.ByteArrayOutputStream
@@ -38,6 +41,10 @@ class PhoneControlService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var lastEventAt = 0L
     @Volatile private var watching = false
+    @Volatile private var detoxWatchingFeed = false
+    private var lastDetoxBlockAt = 0L
+    private var lastDetoxScanAt = 0L
+    private val detoxBounds = Rect()
     private val nodes = ArrayList<AccessibilityNodeInfo>(128)
     private var fonts: MetroFonts? = null
     private var overlay: ActionOverlay? = null
@@ -48,14 +55,18 @@ class PhoneControlService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        setWatching(false)
+        watching = false
+        detoxWatchingFeed = false
+        applyEventMask()
         AiHub.get(this).onControlChanged()
+        DetoxHub.get(this).onServiceChanged(true)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         overlay?.hide(immediate = true)
         instance = null
         AiHub.peek()?.onControlChanged()
+        DetoxHub.peek()?.onServiceChanged(false)
         return super.onUnbind(intent)
     }
 
@@ -63,25 +74,134 @@ class PhoneControlService : AccessibilityService() {
         overlay?.hide(immediate = true)
         instance = null
         AiHub.peek()?.onControlChanged()
+        DetoxHub.peek()?.onServiceChanged(false)
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        lastEventAt = SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
+        lastEventAt = now
+        if (event == null || watching) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName || pkg == "com.android.systemui") {
+            if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+            return
+        }
+        val hub = DetoxHub.get(this)
+        val match = hub.matchForPackage(pkg)
+        if (match == null) {
+            if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+            return
+        }
+        when (match) {
+            is DetoxMatch.WholeApp -> {
+                if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+                if (now - lastDetoxBlockAt < 900L) return
+                lastDetoxBlockAt = now
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                hub.recordBlock(match.label)
+                flashDetox(match.actionLabel)
+            }
+            is DetoxMatch.Feed -> {
+                if (!detoxWatchingFeed) setDetoxWatchingFeed(true)
+                if (now - lastDetoxBlockAt < 1200L) return
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastDetoxScanAt < 180L) return
+                lastDetoxScanAt = now
+                val root = rootInActiveWindow ?: return
+                if (root.packageName?.toString() != pkg) return
+                if (isFeedVisible(root, match.fullViewIds)) {
+                    lastDetoxBlockAt = now
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    hub.recordBlock(match.label)
+                    flashDetox(match.actionLabel)
+                }
+            }
+            is DetoxMatch.Browser -> {
+                if (!detoxWatchingFeed) setDetoxWatchingFeed(true)
+                if (now - lastDetoxBlockAt < 1400L) return
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastDetoxScanAt < 260L) return
+                lastDetoxScanAt = now
+                val root = rootInActiveWindow ?: return
+                if (root.packageName?.toString() != pkg) return
+                if (isBlockedBrowserUrl(root, match.urlBarIds, match.blockedNeedles)) {
+                    lastDetoxBlockAt = now
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    hub.recordBlock(match.label)
+                    flashDetox(match.actionLabel)
+                }
+            }
+        }
+    }
+
+    private fun isBlockedBrowserUrl(root: AccessibilityNodeInfo, urlBarIds: List<String>, needles: List<String>): Boolean {
+        for (id in urlBarIds) {
+            val found = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull() ?: continue
+            for (n in found) {
+                if (!n.isVisibleToUser || n.isFocused) continue
+                val t = n.text?.toString().orEmpty()
+                if (DetoxLogic.matchesBlockedUrl(t, needles)) return true
+            }
+        }
+        return false
+    }
+
+    private fun isFeedVisible(root: AccessibilityNodeInfo, fullIds: List<String>): Boolean {
+        val dm = resources.displayMetrics
+        val minH = (dm.heightPixels * 0.45f).toInt()
+        val minW = (dm.widthPixels * 0.45f).toInt()
+        for (id in fullIds) {
+            val found = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull() ?: continue
+            if (found.isEmpty()) continue
+            val isThinIndicator = id.endsWith("reel_progress_bar") || id.endsWith("reel_vod_link")
+            for (n in found) {
+                if (!n.isVisibleToUser) continue
+                if (isThinIndicator) return true
+                n.getBoundsInScreen(detoxBounds)
+                if (detoxBounds.height() >= minH && detoxBounds.width() >= minW) return true
+            }
+        }
+        return false
+    }
+
+    private fun flashDetox(label: String) {
+        val o = overlay ?: ActionOverlay(this, font()).also { overlay = it }
+        o.flashPill("detox", label, accent(), 1600L)
+    }
+
+    fun syncDetoxWatch() {
+        main.post {
+            val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+            val m = if (pkg.isNotEmpty()) DetoxHub.get(this).matchForPackage(pkg) else null
+            setDetoxWatchingFeed(m is DetoxMatch.Feed || m is DetoxMatch.Browser)
+        }
     }
 
     override fun onInterrupt() = Unit
 
+    private fun setDetoxWatchingFeed(on: Boolean) {
+        if (detoxWatchingFeed == on) return
+        detoxWatchingFeed = on
+        applyEventMask()
+    }
+
     private fun setWatching(on: Boolean) {
         if (watching == on) return
         watching = on
+        applyEventMask()
+    }
+
+    private fun applyEventMask() {
         val info = serviceInfo ?: return
-        info.eventTypes = if (on) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
-        } else {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        info.eventTypes = when {
+            watching -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
+            detoxWatchingFeed -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            else -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         }
-        info.notificationTimeout = if (on) 80L else 400L
+        info.notificationTimeout = when {
+            watching -> 80L
+            detoxWatchingFeed -> 180L
+            else -> 400L
+        }
         serviceInfo = info
     }
 

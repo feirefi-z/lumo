@@ -170,7 +170,7 @@ class StartController(private val krnl: KrnlApplication) {
             WidgetKind.ALARM -> w.openAlarms()
             WidgetKind.PAY -> if (!w.pay(PayAction.SCAN)) emitMessage("install a UPI app first")
             WidgetKind.NAV -> w.openNav()
-            WidgetKind.NOTES, WidgetKind.REMINDERS, WidgetKind.ASSISTANT -> Unit
+            WidgetKind.NOTES, WidgetKind.REMINDERS, WidgetKind.ASSISTANT, WidgetKind.DETOX -> Unit
         }
     }
 

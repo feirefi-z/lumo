@@ -53,6 +53,25 @@ class ActionOverlay(private val context: Context, private val fonts: MetroFonts)
         }
     }
 
+    fun flashPill(who: String, label: String, color: Int, holdMs: Long = 1600L) {
+        main.post {
+            this.who = who
+            accent = color
+            ensure()
+            glow?.animate()?.cancel()
+            glow?.alpha = 0f
+            pill?.let {
+                it.text = "$who  ·  $label"
+                (it.background as? PillBg)?.accent = color
+                it.animate().cancel()
+                it.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+            }
+            main.removeCallbacks(thinking)
+            main.removeCallbacks(hideLater)
+            main.postDelayed(hideLater, holdMs)
+        }
+    }
+
     fun ripple(x: Float, y: Float) {
         main.post {
             ensure()

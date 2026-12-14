@@ -31,6 +31,9 @@ import android.window.OnBackInvokedDispatcher
 import com.krnl.launcher.ai.AiChatActivity
 import com.krnl.launcher.ai.AiHub
 import com.krnl.launcher.ai.Termux
+import com.krnl.launcher.data.model.AppEntry
+import com.krnl.launcher.detox.DetoxHub
+import com.krnl.launcher.domain.DetoxLogic
 import com.krnl.launcher.data.repository.ReminderRepository
 import com.krnl.launcher.data.repository.WidgetData
 import com.krnl.launcher.domain.Reminder
@@ -42,6 +45,7 @@ import com.krnl.launcher.ui.lumia.AiSetupView
 import com.krnl.launcher.ui.lumia.AppListView
 import com.krnl.launcher.ui.lumia.CoachStep
 import com.krnl.launcher.ui.lumia.CoachView
+import com.krnl.launcher.ui.lumia.DetoxOverlayView
 import com.krnl.launcher.ui.lumia.LumoPerms
 import com.krnl.launcher.ui.lumia.PermissionGuideView
 import com.krnl.launcher.ui.lumia.PermissionsOverlayView
@@ -90,8 +94,10 @@ class MainActivity : Activity() {
     private var permissionsOverlay: PermissionsOverlayView? = null
     private var permGuideOverlay: PermissionGuideView? = null
     private var updateOverlay: UpdateOverlayView? = null
+    private var detoxOverlay: DetoxOverlayView? = null
     private var coachOverlay: CoachView? = null
     private lateinit var hub: AiHub
+    private lateinit var detox: DetoxHub
     private lateinit var updater: Updater
     private var toastView: TextView? = null
 
@@ -159,6 +165,7 @@ class MainActivity : Activity() {
         ctrl = krnl.controller
         fonts = MetroFonts(this)
         hub = AiHub.get(this)
+        detox = DetoxHub.get(this)
 
         window.setFormat(PixelFormat.OPAQUE)
         configureEdgeToEdge()
@@ -178,6 +185,7 @@ class MainActivity : Activity() {
                         }
                         WidgetKind.REMINDERS -> openReminders(editor = false)
                         WidgetKind.ASSISTANT -> if (hub.state.value.anyReady) openChat(hub.lastAgent) else openAiSetup()
+                        WidgetKind.DETOX -> openDetox()
                         null -> Unit
                         else -> ctrl.widgetTap(kind)
                     }
@@ -197,6 +205,23 @@ class MainActivity : Activity() {
                 setEditKeyState(null)
                 noteId = ctrl.newNote()
                 openNotes()
+            }
+            onSwipeDetox = {
+                setEditKeyState(null)
+                if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
+                val st = detox.state.value
+                when {
+                    !st.serviceConnected -> openDetox()
+                    st.enabled && st.strictMode -> {
+                        openDetox()
+                        showToast("strict mode on — hold to turn detox off")
+                    }
+                    else -> {
+                        val next = !st.enabled
+                        detox.setEnabled(next)
+                        showToast(if (next) "detox protection on" else "detox protection off")
+                    }
+                }
             }
             onMusicAction = { action ->
                 if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
@@ -343,6 +368,11 @@ class MainActivity : Activity() {
             aiSetupOverlay?.update(st, metro)
             if (WidgetKind.ASSISTANT in lastWidgetKinds) startView.invalidate()
         }
+        unsubs += detox.state.observe { st ->
+            detoxOverlay?.update(st, metro, allApps(), WidgetKind.DETOX.key in uiState.pinned)
+            if (WidgetKind.DETOX in lastWidgetKinds) startView.notifyDetoxChanged()
+            settingsOverlay?.update(uiState.prefs, metro, pickingAccent)
+        }
         when (intent?.action) {
             ReminderRepository.ACTION_OPEN -> mainHandler.post { openReminders(editor = false) }
             AiHub.ACTION_CHAT -> mainHandler.post { openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent, intent.getStringExtra(AiHub.EXTRA_THREAD)) }
@@ -467,6 +497,7 @@ class MainActivity : Activity() {
             welcomeOverlay?.setInsets(top, bottom)
             permissionsOverlay?.setInsets(top, bottom)
             updateOverlay?.setInsets(top, bottom)
+            detoxOverlay?.setInsets(top, bottom)
             coachOverlay?.setInsets(top, bottom)
         } else {
             layoutBars(force = false)
@@ -491,6 +522,7 @@ class MainActivity : Activity() {
             welcomeOverlay?.setTheme(metro)
             permissionsOverlay?.setTheme(metro)
             updateOverlay?.update(updater.state, metro)
+            detoxOverlay?.update(detox.state.value, metro, allApps(), WidgetKind.DETOX.key in uiState.pinned)
             coachOverlay?.setTheme(metro)
             applySystemBarAppearance(metro.light)
             if (lastBgApplied != metro.bg) {
@@ -508,6 +540,7 @@ class MainActivity : Activity() {
         notesOverlay?.update(notesList, noteId, metro)
         remindersOverlay?.update(remindersList, metro)
         aiSetupOverlay?.update(hub.state.value, metro)
+        detoxOverlay?.update(detox.state.value, metro, allApps(), WidgetKind.DETOX.key in ui.pinned)
 
         val kinds = ui.tiles.mapNotNullTo(HashSet()) { WidgetKind.of(it.first.key) }
         if (kinds != lastWidgetKinds) {
@@ -544,7 +577,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncPagerScrollEnabled() {
-        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && welcomeOverlay == null && permissionsOverlay == null && permGuideOverlay == null && updateOverlay == null && coachOverlay == null && moreFor == null
+        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && detoxOverlay == null && welcomeOverlay == null && permissionsOverlay == null && permGuideOverlay == null && updateOverlay == null && coachOverlay == null && moreFor == null
     }
 
     private fun setEditKeyState(key: String?) {
@@ -769,6 +802,11 @@ class MainActivity : Activity() {
                 closeSettings(immediate = true)
                 openAiSetup()
             },
+            detoxLabel = ::detoxLabel,
+            onDetox = {
+                closeSettings(immediate = true)
+                openDetox()
+            },
             onRounded = ctrl::setRounded,
             upiLabel = ctrl::upiLabel,
             onUpiApp = ctrl::cycleUpiApp,
@@ -856,6 +894,66 @@ class MainActivity : Activity() {
         setEditKeyState(null)
         hub.lastAgent = agent
         AiChatActivity.launch(this, agent, threadId)
+    }
+
+    private fun allApps(): List<AppEntry> = uiState.groups.flatMap { it.second }
+
+    private fun detoxLabel(): String {
+        val st = detox.state.value
+        return when {
+            st.isActivelyProtecting && st.blockedToday > 0 -> "on · ${st.blockedToday} blocked today (${DetoxLogic.formatSaved(st.savedMinutesToday())} saved)"
+            st.isActivelyProtecting -> "on · blocking reels & shorts"
+            st.enabled && !st.serviceConnected -> "needs phone control permission"
+            else -> "off · block reels, shorts and distracting apps"
+        }
+    }
+
+    private fun openDetox() {
+        detox.refreshClock()
+        if (detoxOverlay != null) {
+            detoxOverlay?.update(detox.state.value, metro, allApps(), WidgetKind.DETOX.key in uiState.pinned)
+            return
+        }
+        setEditKeyState(null)
+        val view = DetoxOverlayView(
+            this, fonts, metro, detox, allApps(), WidgetKind.DETOX.key in uiState.pinned,
+            topInsetPx, systemBottomPx,
+            onEnableAccessibility = { showDetoxAccessibilityGuide() },
+            onPinTile = { if (WidgetKind.DETOX.key !in uiState.pinned) ctrl.toggleWidget(WidgetKind.DETOX) },
+            onToast = { showToast(it) }
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        detoxOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
+        view.animate().alpha(1f).translationX(0f).setDuration(300L).setInterpolator(MetroEase).start()
+    }
+
+    private fun closeDetox(immediate: Boolean = false) {
+        val view = detoxOverlay ?: return
+        detoxOverlay = null
+        syncPagerScrollEnabled()
+        slideOut(view, immediate)
+    }
+
+    private fun showDetoxAccessibilityGuide() {
+        closePermissionGuide()
+        val view = PermissionGuideView(
+            this, fonts, metro, systemBottomPx,
+            title = "enable detox protection",
+            steps = "1. Tap Open settings below.\n2. Open Installed apps → Lumo phone control.\n3. Turn it ON.\n\nIf Android shows \"Restricted setting\", tap Open app info below, tap ⋮ (top right) → Allow restricted settings, then come back.",
+            restrictedHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+            openLabel = "open accessibility settings",
+            onOpen = { LumoPerms.openSettings(this, android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+            onAppInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ({ LumoPerms.openAppInfo(this) }) else null,
+            onDismiss = { closePermissionGuide() }
+        )
+        permGuideOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
     }
 
     private fun openUpdate() {
@@ -1231,6 +1329,7 @@ class MainActivity : Activity() {
         closeNotes(immediate = true)
         closeReminders(immediate = true)
         closeAiSetup(immediate = true)
+        closeDetox(immediate = true)
         setEditKeyState(null)
     }
 
@@ -1253,6 +1352,8 @@ class MainActivity : Activity() {
             settingsOpen -> closeSettings()
             widgetsOpen -> closeWidgets()
             aiSetupOverlay != null -> closeAiSetup()
+            detoxOverlay?.handleBack() == true -> Unit
+            detoxOverlay != null -> closeDetox()
             remindersOverlay?.dismissMenu() == true -> Unit
             remindersOverlay?.closeEditor() == true -> Unit
             remindersOpen -> closeReminders()
@@ -1310,6 +1411,7 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(prewarmAppList)
         mainHandler.postDelayed(prewarmAppList, 450L)
         if (aiSetupOverlay != null) hub.refresh()
+        detox.refreshClock()
         welcomeOverlay?.refreshPerms()
         permissionsOverlay?.refreshPerms()
         updateOverlay?.refresh()

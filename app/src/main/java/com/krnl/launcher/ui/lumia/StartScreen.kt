@@ -96,6 +96,7 @@ class StartView(
     var onTap: ((StartTile, AppEntry?) -> Unit)? = null
     var onMusicAction: ((MusicAction) -> Unit)? = null
     var onSwipeNotes: ((StartTile) -> Unit)? = null
+    var onSwipeDetox: (() -> Unit)? = null
     var onTorchLevel: ((Int) -> Unit)? = null
     var onPayTap: ((PayTap) -> Unit)? = null
     var onEdit: ((String?) -> Unit)? = null
@@ -147,9 +148,13 @@ class StartView(
     private val fadeFilters = arrayOfNulls<LightingColorFilter>(32)
     private var clockTileKey: String? = null
     private var hasMusicTile: Boolean = false
+    private var hasDetoxTile: Boolean = false
     private var musicWavePhase: Float = 0f
     private var musicWaveStep: Int = 0
     private var lastWaveMs: Long = 0L
+    private var detoxPhase: Float = 0f
+    private var detoxStep: Int = 0
+    private var lastDetoxMs: Long = 0L
     private val failedIcons = HashSet<String>(8)
     private var occupiedCells: Array<BooleanArray> = emptyArray()
     private val tileCache = object : LruCache<String, CachedTileBitmap>(12 * 1024 * 1024) {
@@ -267,7 +272,9 @@ class StartView(
     private fun updateMusicWaveSchedule() {
         mainHandler.removeCallbacks(musicWaveTick)
         lastWaveMs = 0L
-        if (resumed && hasMusicTile && widgetData.music.isPlaying && widgetData.music.title.isNotBlank() && isAttachedToWindow) {
+        lastDetoxMs = 0L
+        val detoxLive = hasDetoxTile && (com.krnl.launcher.detox.DetoxHub.peek()?.state?.value?.isActivelyProtecting == true)
+        if (resumed && isAttachedToWindow && ((hasMusicTile && widgetData.music.isPlaying && widgetData.music.title.isNotBlank()) || detoxLive)) {
             postInvalidateOnAnimation()
         }
     }
@@ -330,6 +337,11 @@ class StartView(
         invalidate()
     }
 
+    fun notifyDetoxChanged() {
+        updateMusicWaveSchedule()
+        invalidate()
+    }
+
     fun setTiles(nextTiles: List<Pair<StartTile, AppEntry?>>, cols: Int) {
         val prevGrid = grid
         val prevApps = appsByKey
@@ -341,6 +353,7 @@ class StartView(
         clockTileKey = nextTiles.firstOrNull { it.second != null && LiveTiles.faceFor(it.second!!.packageName) == LiveFace.CLOCK }?.first?.key
         hasClockTile = clockTileKey != null
         hasMusicTile = nextTiles.any { it.first.key == WidgetKind.MUSIC.key }
+        hasDetoxTile = nextTiles.any { it.first.key == WidgetKind.DETOX.key }
         hasRemindersTile = nextTiles.any { it.first.key == WidgetKind.REMINDERS.key }
         val occ = Array(grid.rows) { BooleanArray(cols) }
         for (p in grid.placed) {
@@ -551,6 +564,19 @@ class StartView(
                 musicWaveStep++
             }
             animating = true
+        }
+
+        if (resumed && !pagerBusy && !exiting && hasDetoxTile && !scrolling && scroller.isFinished && dragKey == null) {
+            val ds = com.krnl.launcher.detox.DetoxHub.peek()?.state?.value
+            if (ds != null && ds.isActivelyProtecting) {
+                val dt = if (lastDetoxMs == 0L) 16L else (nowMs - lastDetoxMs).coerceIn(8L, 64L)
+                if (dt >= 16L) {
+                    lastDetoxMs = nowMs
+                    detoxPhase = (detoxPhase + dt / 4200f) % 1f
+                    detoxStep++
+                }
+                animating = true
+            }
         }
 
         solidPaint.color = metro.bg
@@ -836,6 +862,15 @@ class StartView(
                     stamp = stamp * 31L + nav.sub.hashCode()
                     stamp = stamp * 31L + System.identityHashCode(nav.arrow)
                 }
+                WidgetKind.DETOX -> {
+                    val ds = com.krnl.launcher.detox.DetoxHub.peek()?.state?.value
+                    stamp = stamp * 31L + (if (ds?.enabled == true) 1 else 0)
+                    stamp = stamp * 31L + (if (ds?.serviceConnected == true) 1 else 0)
+                    stamp = stamp * 31L + (ds?.blockedToday ?: 0)
+                    stamp = stamp * 31L + (ds?.streakDays ?: 0)
+                    stamp = stamp * 31L + (ds?.activeAppCount() ?: 0)
+                    stamp = stamp * 31L + detoxStep
+                }
             }
         }
 
@@ -906,7 +941,7 @@ class StartView(
     ) {
         if (app == null) {
             val kind = widgetKind ?: return
-            drawer.drawWidgetTile(context, canvas, kind, tile.size, w, h, metro, widgetData, latestNote, noteCount, torchAnim.value, musicWavePhase)
+            drawer.drawWidgetTile(context, canvas, kind, tile.size, w, h, metro, widgetData, latestNote, noteCount, torchAnim.value, musicWavePhase, detoxPhase, wallNowMs)
             if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
             return
         }
@@ -1052,9 +1087,9 @@ class StartView(
                 if (downBadge != 0) return true
 
                 if (!scrolling && !swipingNotes && !slidingTorch) {
-                    val isNotes = downTileKey == WidgetKind.NOTES.key && editKey == null
+                    val isSwipeTile = (downTileKey == WidgetKind.NOTES.key || downTileKey == WidgetKind.DETOX.key) && editKey == null
                     val isTorch = downTileKey == WidgetKind.TORCH.key && editKey == null && widgetData.torchMax > 1
-                    if (isNotes && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+                    if (isSwipeTile && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
                         swipingNotes = true
                         mainHandler.removeCallbacks(longPressRunnable)
                         downTileKey?.let { visuals[it]?.tilt?.release() }
@@ -1114,7 +1149,11 @@ class StartView(
                         val tile = grid.placed[idx].tile
                         val tw = geo.span(tile.size.w)
                         if (abs(notesSwipeDx) > tw * 0.18f) {
-                            onSwipeNotes?.invoke(tile)
+                            if (tile.key == WidgetKind.DETOX.key) {
+                                onSwipeDetox?.invoke()
+                            } else {
+                                onSwipeNotes?.invoke(tile)
+                            }
                         }
                     }
                 } else if (slidingTorch) {

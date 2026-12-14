@@ -28,6 +28,8 @@ class SettingsOverlayView(
     private val onHaptics: (Boolean) -> Unit,
     private val onAppColors: (Boolean) -> Unit,
     private val onAiMode: () -> Unit,
+    private val detoxLabel: () -> String,
+    private val onDetox: () -> Unit,
     private val onRounded: (Boolean) -> Unit,
     private val upiLabel: () -> String,
     private val onUpiApp: () -> Unit,
@@ -52,6 +54,7 @@ class SettingsOverlayView(
     private var upiSub: TextView? = null
     private var barSub: TextView? = null
     private var updSub: TextView? = null
+    private var detoxSub: TextView? = null
     private var appColorsSwitch: MetroSwitchView? = null
     private var moreTilesState: TextView? = null
     private var moreTilesSwitch: MetroSwitchView? = null
@@ -184,6 +187,7 @@ class SettingsOverlayView(
 
         addSection(col, "FEATURES")
         addItem(col, "ai mode", "claude and antigravity on your phone", true) { onAiMode() }
+        detoxSub = addItem(col, "detox mode", detoxLabel(), true) { onDetox() }
         if (com.krnl.launcher.domain.WidgetKind.PAY.available) {
             upiSub = addItem(col, "payments app", upiLabel(), true) {
                 onUpiApp()
@@ -218,6 +222,7 @@ class SettingsOverlayView(
         upiSub?.let { it.text = upiLabel() }
         barSub?.let { it.text = barLabel() }
         updSub?.let { it.text = updateLabel() }
+        detoxSub?.let { it.text = detoxLabel() }
         val bannerText = updateBanner()
         bannerBox?.visibility = if (bannerText != null) View.VISIBLE else View.GONE
         if (bannerText != null) bannerSub?.text = bannerText
@@ -408,7 +413,7 @@ class SettingsOverlayView(
     }
 }
 
-private class MetroSwitchView(
+internal class MetroSwitchView(
     context: Context,
     private val fonts: MetroFonts,
     private val metro: Metro,

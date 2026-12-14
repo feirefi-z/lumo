@@ -37,7 +37,7 @@ If Play Protect blocks the install, open the Play Store, tap your profile pictur
 
 ## Features
 - **Lumia Start screen:** small, medium and wide live tiles with drag-to-reorder, resize, unpin and 4- or 6-column layouts.
-- **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), reminders, now playing (wave visualizer, prev / play-pause / next), alarm, torch (with a brightness slider) and an assistant tile that shows the agent's last reply.
+- **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), reminders, now playing (wave visualizer, prev / play-pause / next), alarm, torch (with a brightness slider), **detox** (breathing shield tile that blocks Shorts, Reels & distracting apps while keeping chats open), and an assistant tile that shows the agent's last reply.
 - **App list and A–Z jump grid:** alphabetical app list with fuzzy search and quick letter jumps.
 - **start+theme:** dark and light modes, 21 Metro accent colours, optional brand-coloured app tiles, rounded or square corners and the Selawik font.
 - **Tiny:** about 28 MB RAM on Start (LineageOS's Trebuchet uses about 135 MB), a ~300 KB release APK, pure Android Views and Canvas. The only thing Lumo does online is check GitHub for its own updates.
