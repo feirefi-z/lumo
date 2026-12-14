@@ -203,6 +203,14 @@ class Updater(context: Context, private val executor: ExecutorService) {
     fun canInstall(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || app.packageManager.canRequestPackageInstalls()
 
+    fun consumeJustUpdated(): String? {
+        if (!prefs.getBoolean(PENDING_RELAUNCH, false)) return null
+        val ver = prefs.getString(PENDING_VERSION, null).orEmpty()
+        prefs.edit().remove(PENDING_RELAUNCH).remove(PENDING_VERSION).apply()
+        cancelNotification()
+        return ver.ifBlank { current }
+    }
+
     private fun installPending() {
         val file = pendingApk ?: run {
             recheckAvailable()
@@ -240,10 +248,18 @@ class Updater(context: Context, private val executor: ExecutorService) {
                     } else {
                         PendingIntent.FLAG_UPDATE_CURRENT
                     }
+                    val installingVersion = latestInfo?.version.orEmpty()
+                    prefs.edit()
+                        .putBoolean(PENDING_RELAUNCH, true)
+                        .putString(PENDING_VERSION, installingVersion)
+                        .commit()
                     session.commit(PendingIntent.getBroadcast(app, id, intent, flags).intentSender)
                 }
             }.isSuccess
-            if (!ok) set(State.Failed("install failed"))
+            if (!ok) {
+                prefs.edit().remove(PENDING_RELAUNCH).remove(PENDING_VERSION).apply()
+                set(State.Failed("install failed"))
+            }
         }
     }
 
@@ -423,11 +439,14 @@ class Updater(context: Context, private val executor: ExecutorService) {
 
     companion object {
         const val ACTION_UPDATE = "com.krnl.launcher.ACTION_UPDATE"
+        const val EXTRA_JUST_UPDATED = "com.krnl.launcher.EXTRA_JUST_UPDATED"
         private const val API_RELEASES = "https://api.github.com/repos/galawaydude/lumo/releases?per_page=15"
         private const val LATEST = "https://github.com/galawaydude/lumo/releases/latest"
         private const val DOWNLOAD = "https://github.com/galawaydude/lumo/releases/download"
         private const val ACTION_STATUS = "com.krnl.launcher.UPDATE_STATUS"
-        private const val PREFS = "lumo_updates"
+        internal const val PREFS = "lumo_updates"
+        internal const val PENDING_RELAUNCH = "pending_relaunch"
+        internal const val PENDING_VERSION = "pending_version"
         private const val LAST_CHECK = "last_check"
         private const val KNOWN_VERSION = "known_version"
         private const val KNOWN_URL = "known_url"
@@ -435,7 +454,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
         private const val KNOWN_SIZE = "known_size"
         private const val NOTIFIED_VERSION = "notified_version"
         private const val CHANNEL = "updates"
-        private const val NOTIFY_ID = 7400
+        internal const val NOTIFY_ID = 7400
         private const val CHECK_EVERY_MS = 12L * 60 * 60 * 1000
         private const val RETRY_BACKOFF_MS = 15L * 60 * 1000
 

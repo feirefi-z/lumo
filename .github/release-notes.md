@@ -1,9 +1,9 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **Detox Mode (native short-video & app blocker):** closes YouTube Shorts, Instagram Reels & Explore, Snapchat Spotlight & Discover, Facebook Reels, TikTok, or any custom app you choose — while keeping normal chats and videos open.
-- **Animated Detox live tile:** calm breathing shield rings on Start (small, medium & wide), live blocked count, streak, and swipe-to-toggle.
-- **Browser short-video blocking, Strict Mode (hold 4s to turn off), and a 7-day Metro activity chart.**
+- **Redesigned Detox Mode:** clean minimal `⊖` Metro tile (no antivirus shield), one-time full-screen ripple wave when turning Detox on, and a streamlined screen that only shows apps actually installed on your phone with 1-tap `off · shorts · whole app` selectors.
+- **YouTube Premium fix:** blocking YouTube as a whole app now pauses playback and dismisses any floating Picture-in-Picture window automatically.
+- **Seamless self-updates:** Lumo automatically relaunches right back to Start with an update confirmation toast instead of disappearing during the APK swap.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).

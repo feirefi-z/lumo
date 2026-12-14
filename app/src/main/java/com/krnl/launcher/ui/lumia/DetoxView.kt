@@ -24,13 +24,75 @@ import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.detox.DetoxHub
 import com.krnl.launcher.domain.DetoxAppSpec
 import com.krnl.launcher.domain.DetoxLogic
-import com.krnl.launcher.domain.DetoxOption
 import com.krnl.launcher.domain.DetoxOptionKind
 import com.krnl.launcher.domain.DetoxPresets
 import com.krnl.launcher.domain.DetoxState
-import java.time.LocalDate
-import java.time.format.TextStyle
-import java.util.Locale
+import kotlin.math.hypot
+import kotlin.math.max
+
+class DetoxRippleView(
+    context: Context,
+    private val fonts: MetroFonts,
+    private val originX: Float,
+    private val originY: Float,
+    private val accent: Int,
+    private val onDone: () -> Unit
+) : View(context) {
+
+    private val startMs = SystemClock.uptimeMillis()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val brightAccent = blendArgb(accent, Color.WHITE, 0.38f)
+    private var finished = false
+
+    init {
+        isClickable = false
+        isFocusable = false
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val elapsed = SystemClock.uptimeMillis() - startMs
+        val raw = (elapsed.toFloat() / DURATION_MS.toFloat()).coerceIn(0f, 1f)
+        val eased = 1f - (1f - raw) * (1f - raw) * (1f - raw)
+        val maxR = hypot(max(originX, w - originX).toDouble(), max(originY, h - originY).toDouble()).toFloat() * 1.06f
+        val r = maxR * eased
+        val fade = (1f - raw) * (1f - raw)
+
+        val washAlpha = (36f * fade).toInt().coerceIn(0, 48)
+        if (washAlpha > 0) {
+            fillPaint.color = Color.argb(washAlpha, Color.red(accent), Color.green(accent), Color.blue(accent))
+            canvas.drawCircle(originX, originY, r, fillPaint)
+        }
+
+        val edgeAlpha = (225f * fade).toInt().coerceIn(0, 235)
+        if (edgeAlpha > 1) {
+            ringPaint.strokeWidth = fonts.dp(3.4f - 2.0f * raw)
+            ringPaint.color = Color.argb(edgeAlpha, Color.red(brightAccent), Color.green(brightAccent), Color.blue(brightAccent))
+            canvas.drawCircle(originX, originY, r, ringPaint)
+        }
+
+        val echoAlpha = (95f * fade).toInt().coerceIn(0, 110)
+        if (echoAlpha > 1 && r > fonts.dp(24f)) {
+            ringPaint.strokeWidth = fonts.dp(1.4f)
+            ringPaint.color = Color.argb(echoAlpha, Color.red(accent), Color.green(accent), Color.blue(accent))
+            canvas.drawCircle(originX, originY, r * 0.88f, ringPaint)
+        }
+
+        if (raw < 1f) {
+            postInvalidateOnAnimation()
+        } else if (!finished) {
+            finished = true
+            post { onDone() }
+        }
+    }
+
+    private companion object {
+        const val DURATION_MS = 740L
+    }
+}
 
 class DetoxOverlayView(
     context: Context,
@@ -43,13 +105,13 @@ class DetoxOverlayView(
     private var bottomInsetPx: Int,
     private val onEnableAccessibility: () -> Unit,
     private val onPinTile: () -> Unit,
+    private val onTriggerRipple: (Float, Float) -> Unit,
     private val onToast: (String) -> Unit
 ) : FrameLayout(context) {
 
     private var state: DetoxState = hub.state.value
     private var pickingApp = false
     private var filterText = ""
-    private val expandedApps = HashSet<String>()
     private var searchInput: EditText? = null
     private var pickerListBox: LinearLayout? = null
     private val main = Handler(Looper.getMainLooper())
@@ -62,12 +124,6 @@ class DetoxOverlayView(
     init {
         setBackgroundColor(metro.bg)
         isClickable = true
-        val installed = apps.mapTo(HashSet()) { it.packageName }
-        for (spec in DetoxPresets.ALL) {
-            if (spec.options.size > 1 && spec.packages.any { it in installed }) {
-                expandedApps.add(spec.id)
-            }
-        }
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         render()
     }
@@ -160,61 +216,65 @@ class DetoxOverlayView(
             letterSpacing = -1f / 56f
             setTextColor(metro.fg)
             translationX = -fonts.dp(2f)
-            setPadding(0, fonts.dpi(2f), 0, fonts.dpi(4f))
+            setPadding(0, fonts.dpi(2f), 0, fonts.dpi(12f))
             includeFontPadding = false
         })
-        col.addView(TextView(context).apply {
-            text = "choose what to block inside each app — chats stay open"
-            typeface = fonts.regular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(metro.subtle)
-            setPadding(0, 0, 0, side)
-        })
 
-        if (!state.serviceConnected) {
-            addPermissionCard(col, side)
-        } else {
-            addMasterToggle(col, side, active)
+        addMasterRow(col, active)
+
+        if (state.blockedToday > 0 || state.streakDays > 0) {
+            val parts = ArrayList<String>(3)
+            if (state.blockedToday > 0) {
+                parts += "${state.blockedToday} closed today"
+                parts += "${DetoxLogic.formatSaved(state.savedMinutesToday())} saved"
+            }
+            if (state.streakDays > 0) parts += "${state.streakDays}d streak"
+            col.addView(TextView(context).apply {
+                text = parts.joinToString("  ·  ")
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(metro.accent)
+                setPadding(0, fonts.dpi(4f), 0, fonts.dpi(10f))
+            })
         }
-
-        addStatsAndChart(col, side)
 
         val installedSpecs = DetoxPresets.ALL.filter { r -> r.packages.any { it in installed } }
-        val missingSpecs = DetoxPresets.ALL.filter { r -> r.packages.none { it in installed } }
+        val installedCustom = state.customPackages.filter { it in installed }.sortedBy { appLabel(it).lowercase() }
 
         addSection(col, "APPS")
-        for (spec in installedSpecs) addAppCard(col, spec, installed = true)
-        for (pkg in state.customPackages.sortedBy { appLabel(it).lowercase() }) {
-            addCustomAppRow(col, pkg)
+        for (spec in installedSpecs) addInstalledAppRow(col, spec)
+        for (pkg in installedCustom) addCustomAppRow(col, pkg)
+
+        if (installedSpecs.isEmpty() && installedCustom.isEmpty()) {
+            col.addView(TextView(context).apply {
+                text = "no video or social apps found yet — add any app below"
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(metro.subtle)
+                setPadding(0, fonts.dpi(8f), 0, fonts.dpi(8f))
+            })
         }
 
-        addOutlineButton(col, "+ block any other app", side) {
+        addActionRow(col, "+ add another app", "block any installed app during detox", accentTitle = true) {
             pickingApp = true
             filterText = ""
             render()
         }
 
-        if (missingSpecs.isNotEmpty()) {
-            addSection(col, "PROTECTED ONCE INSTALLED")
-            for (spec in missingSpecs) addAppCard(col, spec, installed = false)
-        }
-
         addSection(col, "OPTIONS")
-        addOptionToggle(
+        addSwitchRow(
             col,
             title = "block in browsers",
-            sub = if (state.blockBrowsers) "on · closes shorts, reels & tiktok in chrome, firefox, brave" else "off",
-            on = state.blockBrowsers,
-            accentSub = state.blockBrowsers
+            sub = if (state.blockBrowsers) "closes shorts & reels in chrome, firefox, brave" else "off",
+            on = state.blockBrowsers
         ) {
             hub.setBlockBrowsers(!state.blockBrowsers)
         }
-        addOptionToggle(
+        addSwitchRow(
             col,
             title = "strict mode",
-            sub = if (state.strictMode) "on · hold 4 seconds to turn detox off" else "off · instant toggle",
-            on = state.strictMode,
-            accentSub = state.strictMode
+            sub = if (state.strictMode) "hold 4 seconds to turn detox off" else "instant toggle",
+            on = state.strictMode
         ) {
             if (state.strictMode && active) {
                 onToast("turn detox off first to disable strict mode")
@@ -222,9 +282,8 @@ class DetoxOverlayView(
                 hub.setStrictMode(!state.strictMode)
             }
         }
-
         if (!tilePinned) {
-            addPrimaryButton(col, "pin detox tile to start", side) {
+            addActionRow(col, "pin detox tile", "add the detox tile to your start screen", accentTitle = false) {
                 onPinTile()
                 onToast("detox tile pinned to start")
             }
@@ -233,105 +292,71 @@ class DetoxOverlayView(
         scroll.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
-    private fun addPermissionCard(col: LinearLayout, side: Int) {
-        val box = LinearLayout(context).apply {
+    private fun addMasterRow(col: LinearLayout, active: Boolean) {
+        val strictLock = active && state.strictMode
+        val wrap = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(metro.chrome)
-                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.75f)
+            setPadding(0, fonts.dpi(8f), 0, fonts.dpi(10f))
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val stateTv = TextView(context).apply {
+            text = when {
+                !state.serviceConnected -> "Off"
+                strictLock -> "On · hold 4s to turn off"
+                active -> "On"
+                else -> "Off"
             }
-        }
-        box.addView(View(context).apply { setBackgroundColor(metro.accent) },
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, fonts.dpi(4f)))
-        val pad = fonts.dpi(16f)
-        val inner = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-        }
-        inner.addView(TextView(context).apply {
-            text = "ONE PERMISSION NEEDED"
-            typeface = fonts.semibold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(metro.accent)
-        })
-        inner.addView(TextView(context).apply {
-            text = "turn on phone control"
             typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            setTextColor(metro.fg)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            setTextColor(if (active) metro.accent else metro.fg)
             includeFontPadding = false
-            setPadding(0, fonts.dpi(2f), 0, fonts.dpi(6f))
-        })
-        inner.addView(TextView(context).apply {
-            text = "Lumo uses Android Accessibility to spot Shorts, Reels or blocked apps and close them instantly. Everything stays on your phone."
+        }
+        val sw = MetroSwitchView(context, fonts, metro, active)
+        row.addView(stateTv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(sw, LinearLayout.LayoutParams(fonts.dpi(72f), fonts.dpi(30f)))
+        wrap.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        val subTv = TextView(context).apply {
+            text = when {
+                !state.serviceConnected -> "tap to enable phone control permission"
+                active -> "blocking selected feeds and apps"
+                else -> "tap to turn on"
+            }
             typeface = fonts.regular
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(metro.subtle)
-            setLineSpacing(fonts.dp(1f), 1.15f)
-        })
-        box.addView(inner)
-        col.addView(box, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = fonts.dpi(12f)
-        })
-        addPrimaryButton(col, "enable protection", side) {
-            if (!state.enabled) hub.setEnabled(true)
-            onEnableAccessibility()
+            setTextColor(if (!state.serviceConnected) metro.accent else metro.subtle)
+            setPadding(0, fonts.dpi(4f), 0, 0)
+            includeFontPadding = false
         }
-    }
+        wrap.addView(subTv)
 
-    private fun addMasterToggle(col: LinearLayout, side: Int, active: Boolean) {
-        val strictLock = active && state.strictMode
-        val card = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                setColor(if (active) metro.accent else metro.chrome)
-                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.75f)
-            }
-            clipChildren = true
-        }
-
-        val holdFill = View(context).apply {
-            setBackgroundColor(0x4D000000)
+        val holdBar = View(context).apply {
+            setBackgroundColor(metro.accent)
             pivotX = 0f
             scaleX = 0f
             visibility = if (strictLock) View.VISIBLE else View.GONE
         }
-        card.addView(holdFill, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val p = fonts.dpi(16f)
-            setPadding(p, p, p, p)
-        }
-        val txtCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        txtCol.addView(TextView(context).apply {
-            text = if (active) "DETOX ACTIVE" else "DETOX OFF"
-            typeface = fonts.semibold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(if (active) WHITE_70 else metro.accent)
+        wrap.addView(holdBar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, fonts.dpi(3f)).apply {
+            topMargin = fonts.dpi(8f)
         })
-        val statusTv = TextView(context).apply {
-            text = when {
-                strictLock -> "hold 4s to turn off"
-                active -> "protection is on"
-                else -> "tap to enable"
-            }
-            typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            setTextColor(if (active) Color.WHITE else metro.fg)
-            includeFontPadding = false
-            setPadding(0, fonts.dpi(2f), 0, 0)
-        }
-        txtCol.addView(statusTv)
-        row.addView(txtCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-        val sw = MetroSwitchView(
-            context, fonts,
-            if (active) metro.copy(accent = Color.WHITE, fg = Color.WHITE, bg = metro.accent) else metro,
-            active
-        )
-        row.addView(sw, LinearLayout.LayoutParams(fonts.dpi(72f), fonts.dpi(30f)))
-        card.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        fun triggerToggle(anchor: View) {
+            if (!state.serviceConnected) {
+                if (!state.enabled) hub.setEnabled(true)
+                onEnableAccessibility()
+                return
+            }
+            val next = !state.enabled
+            hub.setEnabled(next)
+            if (next) {
+                val loc = IntArray(2)
+                anchor.getLocationInWindow(loc)
+                onTriggerRipple(loc[0] + anchor.width / 2f, loc[1] + anchor.height / 2f)
+            }
+        }
 
         if (strictLock) {
             var holding = false
@@ -341,20 +366,20 @@ class DetoxOverlayView(
                     if (!holding) return
                     val elapsed = SystemClock.uptimeMillis() - startAt
                     val frac = (elapsed.toFloat() / STRICT_HOLD_MS.toFloat()).coerceIn(0f, 1f)
-                    holdFill.scaleX = frac
+                    holdBar.scaleX = frac
                     if (frac >= 1f) {
                         holding = false
                         hub.setEnabled(false)
-                        onToast("detox protection off")
+                        onToast("detox off")
                     } else {
                         val rem = ((STRICT_HOLD_MS - elapsed + 999L) / 1000L).coerceAtLeast(1L)
-                        statusTv.text = "keep holding… ${rem}s"
+                        stateTv.text = "keep holding… ${rem}s"
                         main.postDelayed(this, 16L)
                     }
                 }
             }
-            card.isClickable = true
-            card.setOnTouchListener { v, ev ->
+            wrap.isClickable = true
+            wrap.setOnTouchListener { v, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         holding = true
@@ -368,8 +393,8 @@ class DetoxOverlayView(
                         if (holding) {
                             holding = false
                             main.removeCallbacks(tick)
-                            holdFill.animate().scaleX(0f).setDuration(140L).start()
-                            statusTv.text = "hold 4s to turn off"
+                            holdBar.animate().scaleX(0f).setDuration(140L).start()
+                            stateTv.text = "On · hold 4s to turn off"
                         }
                         v.parent?.requestDisallowInterceptTouchEvent(false)
                         true
@@ -378,71 +403,12 @@ class DetoxOverlayView(
                 }
             }
         } else {
-            card.isClickable = true
-            card.attachTilt()
-            card.setOnClickListener {
-                val next = !state.enabled
-                hub.setEnabled(next)
-                onToast(if (next) "detox protection on" else "detox protection off")
-            }
+            wrap.isClickable = true
+            wrap.setOnClickListener { triggerToggle(sw) }
+            sw.setOnClickListener { triggerToggle(sw) }
         }
 
-        col.addView(card, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = fonts.dpi(12f)
-        })
-    }
-
-    private fun addStatsAndChart(col: LinearLayout, side: Int) {
-        val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(metro.chrome)
-                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.75f)
-            }
-            val p = fonts.dpi(14f)
-            setPadding(p, p, p, p)
-        }
-        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        fun stat(value: String, label: String) {
-            val s = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            s.addView(TextView(context).apply {
-                text = value
-                typeface = fonts.light
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-                letterSpacing = -1f / 56f
-                setTextColor(metro.fg)
-                includeFontPadding = false
-            })
-            s.addView(TextView(context).apply {
-                text = label
-                typeface = fonts.regular
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTextColor(metro.subtle)
-                includeFontPadding = false
-            })
-            row.addView(s, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        }
-        stat(state.blockedToday.toString(), "blocked today")
-        stat(DetoxLogic.formatSaved(state.savedMinutesToday()), "saved today")
-        stat("${state.streakDays}d", "streak")
-        box.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        val weekTotal = state.weekTotal()
-        box.addView(TextView(context).apply {
-            text = if (weekTotal > 0) "LAST 7 DAYS · $weekTotal blocks · ${DetoxLogic.formatSaved(weekTotal * DetoxLogic.MINUTES_SAVED_PER_BLOCK)} saved" else "LAST 7 DAYS"
-            typeface = fonts.semibold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTextColor(metro.subtle)
-            setPadding(0, fonts.dpi(14f), 0, fonts.dpi(6f))
-        })
-        box.addView(
-            WeekBarChartView(context, fonts, metro, state.weekCounts),
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, fonts.dpi(68f))
-        )
-
-        col.addView(box, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = side / 2
-        })
+        col.addView(wrap, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     private fun addSection(col: LinearLayout, title: String) {
@@ -451,139 +417,94 @@ class DetoxOverlayView(
             typeface = fonts.semibold
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(metro.subtle)
-            setPadding(0, fonts.dpi(18f), 0, fonts.dpi(4f))
+            setPadding(0, fonts.dpi(20f), 0, fonts.dpi(4f))
         })
     }
 
-    private fun addAppCard(col: LinearLayout, spec: DetoxAppSpec, installed: Boolean) {
-        val multi = spec.options.size > 1
-        val singleOpt = if (!multi) spec.options.first() else null
-        val expanded = multi && spec.id in expandedApps
-        val summary = DetoxLogic.summaryForApp(spec, state.enabledOptions)
-        val anyOn = spec.options.any { it.id in state.enabledOptions }
-
-        val wrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-
-        val head = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
-            isClickable = true
-            attachTilt()
-            setOnClickListener {
-                if (singleOpt != null) {
-                    hub.toggleOption(singleOpt.id)
-                } else {
-                    if (spec.id in expandedApps) expandedApps.remove(spec.id) else expandedApps.add(spec.id)
-                    val y = scroll.scrollY
-                    render()
-                    scroll.post { scroll.scrollTo(0, y) }
-                }
+    private fun addInstalledAppRow(col: LinearLayout, spec: DetoxAppSpec) {
+        if (spec.options.size == 1) {
+            val opt = spec.options.first()
+            val on = opt.id in state.enabledOptions
+            addSwitchRow(col, spec.label, if (on) "blocking whole app" else "off", on) {
+                hub.toggleOption(opt.id)
             }
+            return
         }
-        val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(context).apply {
+
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, fonts.dpi(10f), 0, fonts.dpi(12f))
+        }
+        box.addView(TextView(context).apply {
             text = spec.label
             typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
-            setTextColor(if (installed) metro.fg else metro.subtle)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(metro.fg)
             includeFontPadding = false
         })
-        val subText = when {
-            !installed && anyOn -> "$summary · auto-blocks once installed"
-            !installed -> "not installed · tap to configure"
-            else -> summary
-        }
-        txt.addView(TextView(context).apply {
-            text = subText
-            typeface = fonts.regular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            setTextColor(if (anyOn && installed) metro.accent else metro.subtle)
-            includeFontPadding = false
-        })
-        head.addView(txt, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-        if (singleOpt != null) {
-            val sw = MetroSwitchView(context, fonts, metro, singleOpt.id in state.enabledOptions)
-            sw.setOnClickListener { hub.toggleOption(singleOpt.id) }
-            head.addView(sw, LinearLayout.LayoutParams(fonts.dpi(72f), fonts.dpi(30f)))
-        } else {
-            head.addView(TextView(context).apply {
-                text = if (expanded) "−" else "+"
-                typeface = fonts.light
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
-                setTextColor(if (anyOn) metro.accent else metro.subtle)
-                setPadding(fonts.dpi(12f), 0, fonts.dpi(4f), 0)
-            })
-        }
-        wrap.addView(head, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        val wholeOpt = spec.options.firstOrNull { it.kind == DetoxOptionKind.WHOLE_APP }
+        val feedOpts = spec.options.filter { it.kind == DetoxOptionKind.FEED }
 
-        if (expanded) {
-            val wholeOn = spec.options.any { it.kind == DetoxOptionKind.WHOLE_APP && it.id in state.enabledOptions }
-            val subBox = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                background = GradientDrawable().apply {
-                    setColor(metro.chrome)
-                    if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.5f)
-                }
-                setPadding(fonts.dpi(14f), fonts.dpi(6f), fonts.dpi(14f), fonts.dpi(6f))
-            }
-            for (opt in spec.options) {
-                addSubOptionRow(subBox, opt, overriddenByWhole = wholeOn && opt.kind != DetoxOptionKind.WHOLE_APP)
-            }
-            wrap.addView(subBox, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = fonts.dpi(6f)
-            })
+        val modes = ArrayList<Pair<String, Set<String>>>()
+        modes += "off" to emptySet()
+        if (feedOpts.size == 1) {
+            modes += feedOpts[0].label.lowercase() to setOf(feedOpts[0].id)
+        } else if (feedOpts.size >= 2) {
+            modes += feedOpts[0].label.lowercase() to setOf(feedOpts[0].id)
+            modes += "${feedOpts[0].label.lowercase()} + ${feedOpts[1].label.lowercase()}" to setOf(feedOpts[0].id, feedOpts[1].id)
+        }
+        if (wholeOpt != null) {
+            modes += "whole app" to setOf(wholeOpt.id)
         }
 
-        col.addView(wrap, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-    }
+        val currentForApp = spec.options.filter { it.id in state.enabledOptions }.mapTo(HashSet()) { it.id }
+        val activeIndex = when {
+            wholeOpt != null && wholeOpt.id in currentForApp -> modes.lastIndex
+            currentForApp.isEmpty() -> 0
+            feedOpts.size >= 2 && feedOpts[1].id in currentForApp -> 2
+            else -> 1
+        }
 
-    private fun addSubOptionRow(parent: LinearLayout, opt: DetoxOption, overriddenByWhole: Boolean) {
-        val on = opt.id in state.enabledOptions
-        val row = LinearLayout(context).apply {
+        val strip = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, fonts.dpi(8f), 0, fonts.dpi(8f))
-            isClickable = true
-            setOnClickListener { hub.toggleOption(opt.id) }
+            setPadding(0, fonts.dpi(6f), 0, 0)
         }
-        val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(context).apply {
-            text = opt.label
-            typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-            setTextColor(if (overriddenByWhole) metro.subtle else metro.fg)
-            includeFontPadding = false
-        })
-        txt.addView(TextView(context).apply {
-            text = if (overriddenByWhole) "included (whole app is blocked)" else opt.description
-            typeface = fonts.regular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setTextColor(if (on && !overriddenByWhole) metro.accent else metro.subtle)
-            includeFontPadding = false
-        })
-        row.addView(txt, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = fonts.dpi(10f) })
-        val sw = MetroSwitchView(context, fonts, metro, on)
-        sw.setOnClickListener { hub.toggleOption(opt.id) }
-        row.addView(sw, LinearLayout.LayoutParams(fonts.dpi(72f), fonts.dpi(30f)))
-        parent.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        modes.forEachIndexed { idx, (label, targetSet) ->
+            val selected = idx == activeIndex
+            strip.addView(TextView(context).apply {
+                text = label
+                typeface = if (selected) fonts.semibold else fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(if (selected) (if (idx == 0) metro.fg else metro.accent) else metro.subtle)
+                setPadding(0, fonts.dpi(4f), fonts.dpi(22f), fonts.dpi(4f))
+                isClickable = true
+                setOnClickListener { hub.setAppOptions(spec.id, targetSet) }
+            })
+        }
+        box.addView(strip)
+        col.addView(box, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
-    private fun addOptionToggle(col: LinearLayout, title: String, sub: String, on: Boolean, accentSub: Boolean, onTap: () -> Unit) {
+    private fun addCustomAppRow(col: LinearLayout, pkg: String) {
+        addSwitchRow(col, appLabel(pkg), "blocking whole app", true) {
+            hub.toggleCustomPackage(pkg)
+        }
+    }
+
+    private fun addSwitchRow(col: LinearLayout, title: String, sub: String, on: Boolean, onTap: () -> Unit) {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
             isClickable = true
-            attachTilt()
             setOnClickListener { onTap() }
         }
         val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         txt.addView(TextView(context).apply {
             text = title
             typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
             setTextColor(metro.fg)
             includeFontPadding = false
         })
@@ -591,7 +512,7 @@ class DetoxOverlayView(
             text = sub
             typeface = fonts.regular
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            setTextColor(if (accentSub) metro.accent else metro.subtle)
+            setTextColor(if (on) metro.accent else metro.subtle)
             includeFontPadding = false
         })
         row.addView(txt, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = fonts.dpi(10f) })
@@ -601,36 +522,29 @@ class DetoxOverlayView(
         col.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
-    private fun addCustomAppRow(col: LinearLayout, pkg: String) {
-        val label = appLabel(pkg)
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+    private fun addActionRow(col: LinearLayout, title: String, sub: String, accentTitle: Boolean, onTap: () -> Unit) {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
             isClickable = true
             attachTilt()
-            setOnClickListener { hub.toggleCustomPackage(pkg) }
+            setOnClickListener { onTap() }
         }
-        val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        txt.addView(TextView(context).apply {
-            text = label
+        box.addView(TextView(context).apply {
+            text = title
             typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
-            setTextColor(metro.fg)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(if (accentTitle) metro.accent else metro.fg)
             includeFontPadding = false
         })
-        txt.addView(TextView(context).apply {
-            text = "blocking whole app · tap to remove"
+        box.addView(TextView(context).apply {
+            text = sub
             typeface = fonts.regular
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            setTextColor(metro.accent)
+            setTextColor(metro.subtle)
             includeFontPadding = false
         })
-        row.addView(txt, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val sw = MetroSwitchView(context, fonts, metro, true)
-        sw.setOnClickListener { hub.toggleCustomPackage(pkg) }
-        row.addView(sw, LinearLayout.LayoutParams(fonts.dpi(72f), fonts.dpi(30f)))
-        col.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        col.addView(box, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     private fun renderAppPicker() {
@@ -667,7 +581,6 @@ class DetoxOverlayView(
             background = GradientDrawable().apply {
                 setColor(metro.chrome)
                 setStroke(fonts.dpi(1.5f), metro.accent)
-                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.5f)
             }
             setPadding(fonts.dpi(14f), fonts.dpi(12f), fonts.dpi(14f), fonts.dpi(12f))
             addTextChangedListener(object : TextWatcher {
@@ -718,133 +631,13 @@ class DetoxOverlayView(
 
         for (app in candidates) {
             val blocked = app.packageName in state.customPackages
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
-                isClickable = true
-                attachTilt()
-                setOnClickListener { hub.toggleCustomPackage(app.packageName) }
+            addSwitchRow(box, app.label, if (blocked) "blocked during detox" else "allowed", blocked) {
+                hub.toggleCustomPackage(app.packageName)
             }
-            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            txt.addView(TextView(context).apply {
-                text = app.label
-                typeface = fonts.semilight
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-                setTextColor(metro.fg)
-                includeFontPadding = false
-            })
-            txt.addView(TextView(context).apply {
-                text = if (blocked) "blocked during detox" else "allowed"
-                typeface = fonts.regular
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(if (blocked) metro.accent else metro.subtle)
-                includeFontPadding = false
-            })
-            row.addView(txt, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            val sw = MetroSwitchView(context, fonts, metro, blocked)
-            sw.setOnClickListener { hub.toggleCustomPackage(app.packageName) }
-            row.addView(sw, LinearLayout.LayoutParams(fonts.dpi(72f), fonts.dpi(30f)))
-            box.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
-    }
-
-    private fun addPrimaryButton(col: LinearLayout, label: String, side: Int, onTap: () -> Unit) {
-        col.addView(TextView(context).apply {
-            text = label
-            typeface = fonts.semibold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(metro.accent)
-                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.65f)
-            }
-            setPadding(0, fonts.dpi(14f), 0, fonts.dpi(14f))
-            isClickable = true
-            attachTilt()
-            setOnClickListener { onTap() }
-        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = fonts.dpi(12f)
-            bottomMargin = side / 2
-        })
-    }
-
-    private fun addOutlineButton(col: LinearLayout, label: String, side: Int, onTap: () -> Unit) {
-        col.addView(TextView(context).apply {
-            text = label
-            typeface = fonts.semibold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            gravity = Gravity.CENTER
-            setTextColor(metro.fg)
-            background = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                setStroke(fonts.dpi(2f), metro.subtle)
-                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.65f)
-            }
-            setPadding(0, fonts.dpi(12f), 0, fonts.dpi(12f))
-            isClickable = true
-            attachTilt()
-            setOnClickListener { onTap() }
-        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = fonts.dpi(12f)
-            bottomMargin = side / 2
-        })
     }
 
     private companion object {
         const val STRICT_HOLD_MS = 4_000L
-    }
-}
-
-private class WeekBarChartView(
-    context: Context,
-    private val fonts: MetroFonts,
-    private val metro: Metro,
-    counts: List<Int>
-) : View(context) {
-
-    private val values = DetoxLogic.normalizeWeek(counts)
-    private val labels: List<String> = run {
-        val today = LocalDate.now()
-        (6 downTo 0).map { back ->
-            today.minusDays(back.toLong()).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault())
-        }
-    }
-    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = fonts.semibold
-        textSize = fonts.sp(11f)
-        textAlign = Paint.Align.CENTER
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
-        val maxVal = values.maxOrNull()?.coerceAtLeast(1) ?: 1
-        val fm = textPaint.fontMetrics
-        val labelH = fm.descent - fm.ascent + fonts.dp(4f)
-        val chartH = (h - labelH - fonts.dp(4f)).coerceAtLeast(fonts.dp(8f))
-        val slotW = w / 7f
-        val barW = (slotW * 0.48f).coerceAtLeast(fonts.dp(6f))
-        val minBarH = fonts.dp(3f)
-
-        for (i in 0 until 7) {
-            val v = values[i]
-            val isToday = i == 6
-            val cx = slotW * i + slotW / 2f
-            val bh = if (v == 0) minBarH else (minBarH + (chartH - minBarH) * (v.toFloat() / maxVal.toFloat()))
-            val top = chartH - bh
-            barPaint.color = when {
-                isToday && v > 0 -> metro.accent
-                v > 0 -> (metro.accent and 0x00FFFFFF) or 0x80000000.toInt()
-                else -> (metro.subtle and 0x00FFFFFF) or 0x44000000
-            }
-            canvas.drawRect(cx - barW / 2f, top, cx + barW / 2f, chartH, barPaint)
-
-            textPaint.color = if (isToday) metro.fg else metro.subtle
-            canvas.drawText(labels[i], cx, h - fm.descent, textPaint)
-        }
     }
 }

@@ -31,6 +31,14 @@
             android:name="com.krnl.launcher.ai.TermuxResultReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name="com.krnl.launcher.util.UpdateCompleteReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name="com.krnl.launcher.ai.PhoneControlService"
             android:exported="false"

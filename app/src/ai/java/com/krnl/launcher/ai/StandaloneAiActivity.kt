@@ -171,6 +171,11 @@ class StandaloneAiActivity : Activity() {
             AiHub.ACTION_CHAT -> Unit
             else -> if (!hub.state.value.anyReady) mainHandler.post { openSetup(immediate = true) }
         }
+        val updatedVer = intent?.getStringExtra(Updater.EXTRA_JUST_UPDATED)?.takeIf { it.isNotBlank() }
+            ?: updater.consumeJustUpdated()
+        if (updatedVer != null) {
+            mainHandler.postDelayed({ showToast("updated to v$updatedVer") }, 350L)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !LumoPerms.hasNotify(this) &&
@@ -190,6 +195,12 @@ class StandaloneAiActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        intent.getStringExtra(Updater.EXTRA_JUST_UPDATED)?.let { ver ->
+            closeUpdate(immediate = true)
+            val label = if (ver.isNotBlank()) "updated to v$ver" else "updated to v${updater.current}"
+            mainHandler.postDelayed({ showToast(label) }, 250L)
+            return
+        }
         when (intent.action) {
             Updater.ACTION_UPDATE -> openUpdate()
             AiHub.ACTION_SETUP, "${packageName}.AI_SETUP" -> {

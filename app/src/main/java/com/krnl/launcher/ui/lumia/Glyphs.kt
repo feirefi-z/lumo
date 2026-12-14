@@ -9,7 +9,7 @@ import android.view.View
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class Glyph { SEARCH, PIN, UNPIN, RESIZE, GLOBE, BACK, MORE, CHECK, START, PHONE, MESSAGE, CAMERA, SETTINGS, APP, LIST, ADD, NOTE, HOURGLASS, MUSIC, PLAY, PAUSE, PREV, NEXT, TORCH, ALARM, BELL, SCAN, NAV, SEND, WALLET, SHIELD }
+enum class Glyph { SEARCH, PIN, UNPIN, RESIZE, GLOBE, BACK, MORE, CHECK, START, PHONE, MESSAGE, CAMERA, SETTINGS, APP, LIST, ADD, NOTE, HOURGLASS, MUSIC, PLAY, PAUSE, PREV, NEXT, TORCH, ALARM, BELL, SCAN, NAV, SEND, WALLET, DETOX }
 
 fun Canvas.drawGlyph(
     glyph: Glyph,
@@ -215,19 +215,10 @@ fun Canvas.drawGlyph(
             poly(true, 0.16f, 0.28f, 0.80f, 0.28f, 0.80f, 0.78f, 0.16f, 0.78f)
             poly(false, 0.84f, 0.44f, 0.60f, 0.44f, 0.60f, 0.62f, 0.84f, 0.62f)
         }
-        Glyph.SHIELD -> {
-            path.rewind()
-            path.moveTo(x(0.50f), y(0.14f))
-            path.lineTo(x(0.82f), y(0.26f))
-            path.lineTo(x(0.82f), y(0.50f))
-            path.cubicTo(x(0.82f), y(0.70f), x(0.66f), y(0.82f), x(0.50f), y(0.88f))
-            path.cubicTo(x(0.34f), y(0.82f), x(0.18f), y(0.70f), x(0.18f), y(0.50f))
-            path.lineTo(x(0.18f), y(0.26f))
-            path.close()
-            paint.strokeJoin = Paint.Join.ROUND
+        Glyph.DETOX -> {
             strokeStyle()
-            drawPath(path, paint)
-            poly(false, 0.36f, 0.51f, 0.46f, 0.61f, 0.66f, 0.39f)
+            drawCircle(x(0.50f), y(0.50f), s * 0.34f, paint)
+            line(0.32f, 0.50f, 0.68f, 0.50f)
         }
     }
 }

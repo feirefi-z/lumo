@@ -122,6 +122,18 @@ class DetoxHub private constructor(context: Context) {
         PhoneControlService.instance?.syncDetoxWatch()
     }
 
+    fun setAppOptions(appId: String, activeOptionIds: Set<String>) {
+        val spec = DetoxPresets.ALL.firstOrNull { it.id == appId } ?: return
+        val allForApp = spec.options.mapTo(HashSet()) { it.id }
+        val prev = state.value
+        val nextOpts = (prev.enabledOptions - allForApp) + activeOptionIds
+        if (nextOpts == prev.enabledOptions) return
+        val next = prev.copy(enabledOptions = nextOpts)
+        state.value = next
+        save(next)
+        PhoneControlService.instance?.syncDetoxWatch()
+    }
+
     fun toggleCustomPackage(pkg: String) {
         val prev = state.value
         val nextCustom = if (pkg in prev.customPackages) prev.customPackages - pkg else prev.customPackages + pkg

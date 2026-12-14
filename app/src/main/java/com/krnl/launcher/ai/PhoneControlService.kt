@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +20,7 @@ import android.util.Base64
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -96,11 +98,11 @@ class PhoneControlService : AccessibilityService() {
         when (match) {
             is DetoxMatch.WholeApp -> {
                 if (detoxWatchingFeed) setDetoxWatchingFeed(false)
-                if (now - lastDetoxBlockAt < 900L) return
+                if (now - lastDetoxBlockAt < 1000L) return
                 lastDetoxBlockAt = now
-                performGlobalAction(GLOBAL_ACTION_HOME)
                 hub.recordBlock(match.label)
                 flashDetox(match.actionLabel)
+                closeBlockedApp(pkg)
             }
             is DetoxMatch.Feed -> {
                 if (!detoxWatchingFeed) setDetoxWatchingFeed(true)
@@ -161,6 +163,58 @@ class PhoneControlService : AccessibilityService() {
             }
         }
         return false
+    }
+
+    private fun closeBlockedApp(pkg: String) {
+        val isMediaApp = pkg in MEDIA_PIP_PACKAGES
+        if (isMediaApp) {
+            pauseMediaPlayback()
+            main.postDelayed({
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                main.postDelayed({ dismissPipIfPresent(pkg) }, 380L)
+                main.postDelayed({ dismissPipIfPresent(pkg) }, 900L)
+            }, 120L)
+        } else {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            main.postDelayed({ dismissPipIfPresent(pkg) }, 420L)
+        }
+    }
+
+    private fun pauseMediaPlayback() {
+        val am = getSystemService(AudioManager::class.java) ?: return
+        if (!am.isMusicActive) return
+        val t = SystemClock.uptimeMillis()
+        runCatching {
+            am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+        }
+    }
+
+    private fun dismissPipIfPresent(pkg: String) {
+        val dm = resources.displayMetrics
+        val maxW = (dm.widthPixels * 0.85f).toInt()
+        val maxH = (dm.heightPixels * 0.65f).toInt()
+        val list = runCatching { windows }.getOrNull() ?: return
+        for (w in list) {
+            if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val wPkg = runCatching { w.root?.packageName?.toString() }.getOrNull() ?: continue
+            if (wPkg != pkg) continue
+            w.getBoundsInScreen(detoxBounds)
+            if (detoxBounds.width() in 60..maxW && detoxBounds.height() in 60..maxH) {
+                pauseMediaPlayback()
+                val startX = detoxBounds.centerX().toFloat()
+                val startY = detoxBounds.centerY().toFloat()
+                val endX = dm.widthPixels * 0.5f
+                val endY = dm.heightPixels * 0.93f
+                val drag = Path().apply {
+                    moveTo(startX, startY)
+                    lineTo(endX, endY)
+                }
+                val stroke = GestureDescription.StrokeDescription(drag, 0L, 320L)
+                runCatching { dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null) }
+                return
+            }
+        }
     }
 
     private fun flashDetox(label: String) {
@@ -727,6 +781,19 @@ class PhoneControlService : AccessibilityService() {
         @Volatile var instance: PhoneControlService? = null
             private set
         private const val MAX_NODES = 160
+        private val MEDIA_PIP_PACKAGES = setOf(
+            "com.google.android.youtube",
+            "app.revanced.android.youtube",
+            "app.rvx.android.youtube",
+            "com.zhiliaoapp.musically",
+            "com.ss.android.ugc.trill",
+            "com.zhiliaoapp.musically.go",
+            "com.instagram.android",
+            "com.facebook.katana",
+            "com.snapchat.android",
+            "tv.twitch.android.app",
+            "com.netflix.mediaclient"
+        )
         private val RISKY = Regex(
             "\\b(send|sent|pay|pay now|post|publish|tweet|delete|remove|uninstall|buy|purchase|order|checkout|confirm|transfer|call|submit|book|unsubscribe|reset)\\b",
             RegexOption.IGNORE_CASE

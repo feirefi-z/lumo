@@ -119,7 +119,7 @@ class UpdateOverlayView(
             }
             is Updater.State.Installing -> {
                 if (info != null) renderReleaseCard(col, info, side)
-                addProgressBar(col, "installing update…", 100)
+                addProgressBar(col, "installing update · restarting ${appTitle.lowercase()}…", 100)
             }
             is Updater.State.Failed -> {
                 if (info != null) renderReleaseCard(col, info, side)

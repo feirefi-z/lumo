@@ -46,6 +46,7 @@ import com.krnl.launcher.ui.lumia.AppListView
 import com.krnl.launcher.ui.lumia.CoachStep
 import com.krnl.launcher.ui.lumia.CoachView
 import com.krnl.launcher.ui.lumia.DetoxOverlayView
+import com.krnl.launcher.ui.lumia.DetoxRippleView
 import com.krnl.launcher.ui.lumia.LumoPerms
 import com.krnl.launcher.ui.lumia.PermissionGuideView
 import com.krnl.launcher.ui.lumia.PermissionsOverlayView
@@ -95,7 +96,7 @@ class MainActivity : Activity() {
     private var permGuideOverlay: PermissionGuideView? = null
     private var updateOverlay: UpdateOverlayView? = null
     private var detoxOverlay: DetoxOverlayView? = null
-    private var detoxStateOnOpen: Boolean = false
+    private var detoxRippleOverlay: DetoxRippleView? = null
     private var coachOverlay: CoachView? = null
     private lateinit var hub: AiHub
     private lateinit var detox: DetoxHub
@@ -220,7 +221,14 @@ class MainActivity : Activity() {
                     else -> {
                         val next = !st.enabled
                         detox.setEnabled(next)
-                        showToast(if (next) "detox protection on" else "detox protection off")
+                        if (next) {
+                            val center = startView.tileCenter(WidgetKind.DETOX.key)
+                            playDetoxRipple(
+                                center?.first ?: (resources.displayMetrics.widthPixels * 0.5f),
+                                center?.second ?: (resources.displayMetrics.heightPixels * 0.5f)
+                            )
+                        }
+                        showToast(if (next) "detox on" else "detox off")
                     }
                 }
             }
@@ -379,6 +387,11 @@ class MainActivity : Activity() {
             AiHub.ACTION_CHAT -> mainHandler.post { openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent, intent.getStringExtra(AiHub.EXTRA_THREAD)) }
             AiHub.ACTION_SETUP -> mainHandler.post { openAiSetup() }
             Updater.ACTION_UPDATE -> mainHandler.post { handleUpdateIntent() }
+        }
+        val updatedVer = intent?.getStringExtra(Updater.EXTRA_JUST_UPDATED)?.takeIf { it.isNotBlank() }
+            ?: updater.consumeJustUpdated()
+        if (updatedVer != null) {
+            mainHandler.postDelayed({ showToast("updated to v$updatedVer") }, 350L)
         }
         val welcomePrefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
         if (!welcomePrefs.getBoolean(WELCOME_DONE, false)) {
@@ -916,12 +929,12 @@ class MainActivity : Activity() {
             return
         }
         setEditKeyState(null)
-        detoxStateOnOpen = detox.state.value.isActivelyProtecting
         val view = DetoxOverlayView(
             this, fonts, metro, detox, allApps(), WidgetKind.DETOX.key in uiState.pinned,
             topInsetPx, systemBottomPx,
             onEnableAccessibility = { showDetoxAccessibilityGuide() },
             onPinTile = { if (WidgetKind.DETOX.key !in uiState.pinned) ctrl.toggleWidget(WidgetKind.DETOX) },
+            onTriggerRipple = { x, y -> playDetoxRipple(x, y) },
             onToast = { showToast(it) }
         ).apply {
             alpha = 0f
@@ -939,10 +952,17 @@ class MainActivity : Activity() {
         detoxOverlay = null
         syncPagerScrollEnabled()
         slideOut(view, immediate)
-        val nowActive = detox.state.value.isActivelyProtecting
-        if (!immediate && nowActive != detoxStateOnOpen && WidgetKind.DETOX.key in uiState.pinned) {
-            mainHandler.postDelayed({ startView.replayDetoxToggle(nowActive) }, 110L)
+    }
+
+    private fun playDetoxRipple(originX: Float, originY: Float) {
+        detoxRippleOverlay?.let { root.removeView(it) }
+        lateinit var ripple: DetoxRippleView
+        ripple = DetoxRippleView(this, fonts, originX, originY, metro.accent) {
+            if (detoxRippleOverlay === ripple) detoxRippleOverlay = null
+            root.removeView(ripple)
         }
+        detoxRippleOverlay = ripple
+        root.addView(ripple, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
     }
 
     private fun showDetoxAccessibilityGuide() {
@@ -1380,6 +1400,12 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        intent.getStringExtra(Updater.EXTRA_JUST_UPDATED)?.let { ver ->
+            closeAllOverlays()
+            val label = if (ver.isNotBlank()) "updated to v$ver" else "updated to v${updater.current}"
+            mainHandler.postDelayed({ showToast(label) }, 250L)
+            return
+        }
         if (intent.action == Updater.ACTION_UPDATE) {
             handleUpdateIntent()
             return
