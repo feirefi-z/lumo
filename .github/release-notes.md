@@ -1,9 +1,8 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **Redesigned Detox Mode:** clean minimal `⊖` Metro tile (no antivirus shield), one-time full-screen ripple wave when turning Detox on, and a streamlined screen that only shows apps actually installed on your phone with 1-tap `off · shorts · whole app` selectors.
-- **YouTube Premium fix:** blocking YouTube as a whole app now pauses playback and dismisses any floating Picture-in-Picture window automatically.
-- **Seamless self-updates:** Lumo automatically relaunches right back to Start with an update confirmation toast instead of disappearing during the APK swap.
+- **Seamless update reload:** Lumo now automatically snaps right back to Start on Android 14+ after self-updating instead of dropping out of the launcher.
+- **Combined changelogs:** skipping multiple versions now shows highlights from every release you missed in one list.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).

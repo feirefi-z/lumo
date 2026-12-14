@@ -287,11 +287,16 @@ class Updater(context: Context, private val executor: ExecutorService) {
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val list = JSONArray(body)
             val prefix = AppEntryPoints.APK_PREFIX
+            var latestTag = ""
+            var latestUrl = ""
+            var latestSize = 0L
+            val newerReleases = ArrayList<Pair<String, String>>()
             for (r in 0 until list.length()) {
                 val json = list.optJSONObject(r) ?: continue
                 if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) continue
                 val tag = json.optString("tag_name").trim()
                 if (tag.isEmpty()) continue
+                val ver = tag.removePrefix("v")
                 val notes = json.optString("body").trim()
                 val exactName = "${prefix}${tag}.apk"
                 val assets = json.optJSONArray("assets") ?: continue
@@ -313,10 +318,25 @@ class Updater(context: Context, private val executor: ExecutorService) {
                     }
                 }
                 if (matchedUrl != null) {
-                    return ApiFetch(ReleaseInfo(tag.removePrefix("v"), matchedUrl, notes, matchedSize))
+                    if (latestUrl.isEmpty()) {
+                        latestTag = ver
+                        latestUrl = matchedUrl
+                        latestSize = matchedSize
+                    }
+                    if (newer(ver, current)) {
+                        newerReleases += ver to notes
+                    } else if (latestUrl.isNotEmpty()) {
+                        break
+                    }
                 }
             }
-            return ApiFetch(null)
+            if (latestUrl.isEmpty()) return ApiFetch(null)
+            val combinedNotes = if (newerReleases.isNotEmpty()) {
+                combineNotes(newerReleases)
+            } else {
+                ""
+            }
+            return ApiFetch(ReleaseInfo(latestTag, latestUrl, combinedNotes, latestSize))
         } finally {
             conn.disconnect()
         }
@@ -473,6 +493,25 @@ class Updater(context: Context, private val executor: ExecutorService) {
                 if (p != q) return p > q
             }
             return false
+        }
+
+        fun combineNotes(releases: List<Pair<String, String>>): String {
+            if (releases.isEmpty()) return ""
+            if (releases.size == 1) return releases.first().second
+            val bullets = ArrayList<String>()
+            val seen = HashSet<String>()
+            for ((ver, raw) in releases.take(6)) {
+                val items = parseReleaseNotes(raw)
+                for (item in items) {
+                    val key = item.lowercase()
+                    if (seen.add(key)) {
+                        bullets += "- v$ver: $item"
+                        if (bullets.size >= 10) break
+                    }
+                }
+                if (bullets.size >= 10) break
+            }
+            return if (bullets.isEmpty()) releases.first().second else bullets.joinToString("\n")
         }
 
         fun parseReleaseNotes(raw: String): List<String> {

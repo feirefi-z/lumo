@@ -47,4 +47,21 @@ class UpdaterTest {
             Updater.parseReleaseNotes(raw)
         )
     }
+
+    @Test
+    fun combineNotesMergesSkippedVersions() {
+        val merged = Updater.combineNotes(
+            listOf(
+                "1.0.12" to "### New in this version\n- Instant relaunch after update.",
+                "1.0.11" to "### New in this version\n- Redesigned Detox Mode."
+            )
+        )
+        assertEquals(
+            listOf(
+                "v1.0.12: Instant relaunch after update.",
+                "v1.0.11: Redesigned Detox Mode."
+            ),
+            Updater.parseReleaseNotes(merged)
+        )
+    }
 }
