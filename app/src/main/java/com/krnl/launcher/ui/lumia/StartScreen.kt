@@ -132,6 +132,10 @@ class StartView(
     private val visuals = HashMap<String, TileVisual>(48)
     private val ghosts = ArrayList<GhostTile>(4)
     private val torchAnim = FloatAnim(0f)
+    private val detoxBlendAnim = FloatAnim(0f)
+    private val detoxBurstAnim = FloatAnim(1f)
+    private var detoxLastActive: Boolean? = null
+    private var detoxBurstOn: Boolean = true
 
     private val drawer = TileTextDrawer(fonts)
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -338,8 +342,40 @@ class StartView(
     }
 
     fun notifyDetoxChanged() {
+        syncDetoxAnim(animate = true)
         updateMusicWaveSchedule()
         invalidate()
+    }
+
+    fun replayDetoxToggle(turnedOn: Boolean) {
+        val nowMs = SystemClock.uptimeMillis()
+        detoxLastActive = turnedOn
+        detoxBurstOn = turnedOn
+        detoxBlendAnim.snap(if (turnedOn) 0f else 1f)
+        detoxBlendAnim.animateTo(if (turnedOn) 1f else 0f, if (turnedOn) 440L else 480L, nowMs, MetroEase)
+        detoxBurstAnim.snap(0f)
+        detoxBurstAnim.animateTo(1f, if (turnedOn) 680L else 620L, nowMs, MetroEase)
+        updateMusicWaveSchedule()
+        invalidate()
+    }
+
+    private fun syncDetoxAnim(animate: Boolean) {
+        val active = com.krnl.launcher.detox.DetoxHub.peek()?.state?.value?.isActivelyProtecting == true
+        val prev = detoxLastActive
+        detoxLastActive = active
+        val target = if (active) 1f else 0f
+        if (!animate || prev == null) {
+            detoxBlendAnim.snap(target)
+            detoxBurstAnim.snap(1f)
+            return
+        }
+        if (prev != active) {
+            val nowMs = SystemClock.uptimeMillis()
+            detoxBurstOn = active
+            detoxBlendAnim.animateTo(target, if (active) 420L else 460L, nowMs, MetroEase)
+            detoxBurstAnim.snap(0f)
+            detoxBurstAnim.animateTo(1f, if (active) 640L else 580L, nowMs, MetroEase)
+        }
     }
 
     fun setTiles(nextTiles: List<Pair<StartTile, AppEntry?>>, cols: Int) {
@@ -354,6 +390,7 @@ class StartView(
         hasClockTile = clockTileKey != null
         hasMusicTile = nextTiles.any { it.first.key == WidgetKind.MUSIC.key }
         hasDetoxTile = nextTiles.any { it.first.key == WidgetKind.DETOX.key }
+        if (hasDetoxTile && detoxLastActive == null) syncDetoxAnim(animate = false)
         hasRemindersTile = nextTiles.any { it.first.key == WidgetKind.REMINDERS.key }
         val occ = Array(grid.rows) { BooleanArray(cols) }
         for (p in grid.placed) {
@@ -538,6 +575,8 @@ class StartView(
         if (width <= 0 || height <= 0) return
         val nowMs = SystemClock.uptimeMillis()
         var animating = torchAnim.step(nowMs)
+        if (detoxBlendAnim.step(nowMs)) animating = true
+        if (detoxBurstAnim.step(nowMs)) animating = true
         if (!scroller.isFinished) animating = true
 
         val wallNowMs = if (hasClockTile || hasRemindersTile) System.currentTimeMillis() else 0L
@@ -869,6 +908,9 @@ class StartView(
                     stamp = stamp * 31L + (ds?.blockedToday ?: 0)
                     stamp = stamp * 31L + (ds?.streakDays ?: 0)
                     stamp = stamp * 31L + (ds?.activeAppCount() ?: 0)
+                    stamp = stamp * 31L + (detoxBlendAnim.value * 255f).toInt()
+                    stamp = stamp * 31L + (detoxBurstAnim.value * 255f).toInt()
+                    stamp = stamp * 31L + (if (detoxBurstOn) 1 else 0)
                     stamp = stamp * 31L + detoxStep
                 }
             }
@@ -941,7 +983,7 @@ class StartView(
     ) {
         if (app == null) {
             val kind = widgetKind ?: return
-            drawer.drawWidgetTile(context, canvas, kind, tile.size, w, h, metro, widgetData, latestNote, noteCount, torchAnim.value, musicWavePhase, detoxPhase, wallNowMs)
+            drawer.drawWidgetTile(context, canvas, kind, tile.size, w, h, metro, widgetData, latestNote, noteCount, torchAnim.value, musicWavePhase, detoxPhase, detoxBlendAnim.value, detoxBurstAnim.value, detoxBurstOn)
             if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
             return
         }

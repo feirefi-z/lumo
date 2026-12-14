@@ -95,6 +95,7 @@ class MainActivity : Activity() {
     private var permGuideOverlay: PermissionGuideView? = null
     private var updateOverlay: UpdateOverlayView? = null
     private var detoxOverlay: DetoxOverlayView? = null
+    private var detoxStateOnOpen: Boolean = false
     private var coachOverlay: CoachView? = null
     private lateinit var hub: AiHub
     private lateinit var detox: DetoxHub
@@ -915,6 +916,7 @@ class MainActivity : Activity() {
             return
         }
         setEditKeyState(null)
+        detoxStateOnOpen = detox.state.value.isActivelyProtecting
         val view = DetoxOverlayView(
             this, fonts, metro, detox, allApps(), WidgetKind.DETOX.key in uiState.pinned,
             topInsetPx, systemBottomPx,
@@ -937,6 +939,10 @@ class MainActivity : Activity() {
         detoxOverlay = null
         syncPagerScrollEnabled()
         slideOut(view, immediate)
+        val nowActive = detox.state.value.isActivelyProtecting
+        if (!immediate && nowActive != detoxStateOnOpen && WidgetKind.DETOX.key in uiState.pinned) {
+            mainHandler.postDelayed({ startView.replayDetoxToggle(nowActive) }, 110L)
+        }
     }
 
     private fun showDetoxAccessibilityGuide() {

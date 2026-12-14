@@ -263,13 +263,16 @@ class TileTextDrawer(private val fonts: MetroFonts) {
         torchBlend: Float,
         wavePhase: Float = 0f,
         detoxPhase: Float = 0f,
-        wallNowMs: Long = System.currentTimeMillis()
+        detoxBlend: Float = 0f,
+        detoxBurst: Float = 1f,
+        detoxBurstOn: Boolean = true
     ) {
         val medium = if (size == TileSize.WIDE) w / 2f else w
         val detoxState = if (kind == WidgetKind.DETOX) DetoxHub.peek()?.state?.value ?: DetoxState() else null
+        val detoxOffBg = blendArgb(metro.accent, metro.chrome, 0.58f)
         val bg = when {
             kind == WidgetKind.TORCH -> blendArgb(metro.accent, Color.WHITE, torchBlend)
-            kind == WidgetKind.DETOX && detoxState != null && !detoxState.enabled -> blendArgb(metro.accent, metro.chrome, 0.55f)
+            kind == WidgetKind.DETOX -> blendArgb(detoxOffBg, metro.accent, detoxBlend)
             else -> metro.accent
         }
         val fg = if (kind == WidgetKind.TORCH && data.torchOn) metro.accent else Color.WHITE
@@ -288,7 +291,7 @@ class TileTextDrawer(private val fonts: MetroFonts) {
             WidgetKind.PAY -> drawPayFace(canvas, size, medium, w, h, data)
             WidgetKind.NAV -> drawNavFace(canvas, size, medium, w, h, data)
             WidgetKind.ASSISTANT -> drawAssistantFace(canvas, size, medium, w, h)
-            WidgetKind.DETOX -> drawDetoxFace(canvas, size, medium, w, h, detoxState ?: DetoxState(), detoxPhase)
+            WidgetKind.DETOX -> drawDetoxFace(canvas, size, medium, w, h, detoxState ?: DetoxState(), detoxPhase, detoxBlend, detoxBurst, detoxBurstOn)
         }
         if (size != TileSize.SMALL && kind != WidgetKind.WELLBEING && kind != WidgetKind.PAY && kind != WidgetKind.NAV) {
             drawTileCaption(canvas, kind.title, medium, w, h, fg)
@@ -313,26 +316,116 @@ class TileTextDrawer(private val fonts: MetroFonts) {
         return layout.height.toFloat()
     }
 
-    private fun drawDetoxAura(canvas: Canvas, cx: Float, cy: Float, maxR: Float, phase: Float) {
+    private fun drawDetoxAura(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        maxR: Float,
+        phase: Float,
+        blend: Float,
+        burst: Float,
+        burstOn: Boolean
+    ) {
         paint.reset()
         paint.isAntiAlias = true
-        val breath = (sin(phase * 2.0 * PI).toFloat() * 0.5f + 0.5f)
-        paint.style = Paint.Style.FILL
-        paint.color = Color.argb((18 + breath * 18).toInt(), 255, 255, 255)
-        canvas.drawCircle(cx, cy, maxR * (0.24f + breath * 0.045f), paint)
+        if (blend > 0.01f) {
+            val breath = (sin(phase * 2.0 * PI).toFloat() * 0.5f + 0.5f)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(((16f + breath * 18f) * blend).toInt().coerceIn(0, 60), 255, 255, 255)
+            canvas.drawCircle(cx, cy, maxR * (0.24f + breath * 0.045f), paint)
 
-        paint.style = Paint.Style.STROKE
-        for (i in 0 until 3) {
-            val raw = (phase + i / 3f) % 1f
-            val eased = 1f - (1f - raw) * (1f - raw)
-            val r = maxR * (0.22f + eased * 0.72f)
-            val envelope = sin(raw * PI).toFloat()
-            val alpha = (envelope * envelope * 58f).toInt().coerceIn(0, 64)
-            if (alpha > 1) {
-                paint.strokeWidth = fonts.dp(1.2f + (1f - eased) * 1.1f)
-                paint.color = Color.argb(alpha, 255, 255, 255)
-                canvas.drawCircle(cx, cy, r, paint)
+            paint.style = Paint.Style.STROKE
+            for (i in 0 until 3) {
+                val raw = (phase + i / 3f) % 1f
+                val eased = 1f - (1f - raw) * (1f - raw)
+                val r = maxR * (0.22f + eased * 0.72f)
+                val envelope = sin(raw * PI).toFloat()
+                val alpha = (envelope * envelope * 56f * blend).toInt().coerceIn(0, 64)
+                if (alpha > 1) {
+                    paint.strokeWidth = fonts.dp(1.2f + (1f - eased) * 1.1f)
+                    paint.color = Color.argb(alpha, 255, 255, 255)
+                    canvas.drawCircle(cx, cy, r, paint)
+                }
             }
+
+            val orbitR = maxR * 0.42f
+            val orbitAlpha = (72f * blend).toInt().coerceIn(0, 90)
+            if (orbitAlpha > 1) {
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = fonts.dp(1.6f)
+                paint.color = Color.argb(orbitAlpha, 255, 255, 255)
+                rect.set(cx - orbitR, cy - orbitR, cx + orbitR, cy + orbitR)
+                val deg = phase * 360f
+                canvas.drawArc(rect, deg, 58f, false, paint)
+                canvas.drawArc(rect, deg + 180f, 58f, false, paint)
+                paint.strokeCap = Paint.Cap.SQUARE
+            }
+        }
+
+        if (burst < 0.995f) {
+            val t = burst.coerceIn(0f, 1f)
+            paint.style = Paint.Style.STROKE
+            if (burstOn) {
+                val r1 = maxR * (0.14f + t * 0.96f)
+                val a1 = ((1f - t) * (1f - t) * 210f).toInt().coerceIn(0, 220)
+                if (a1 > 1) {
+                    paint.strokeWidth = fonts.dp(3.2f * (1f - t * 0.65f))
+                    paint.color = Color.argb(a1, 255, 255, 255)
+                    canvas.drawCircle(cx, cy, r1, paint)
+                }
+                val t2 = (t * 1.25f - 0.15f).coerceIn(0f, 1f)
+                if (t2 > 0f && t2 < 1f) {
+                    val r2 = maxR * (0.16f + t2 * 0.78f)
+                    val a2 = ((1f - t2) * 115f).toInt().coerceIn(0, 120)
+                    paint.strokeWidth = fonts.dp(1.8f * (1f - t2 * 0.5f))
+                    paint.color = Color.argb(a2, 255, 255, 255)
+                    canvas.drawCircle(cx, cy, r2, paint)
+                }
+            } else {
+                val rIn = maxR * (0.94f - t * 0.78f)
+                val aIn = (sin(t * PI).toFloat() * 165f).toInt().coerceIn(0, 180)
+                if (aIn > 1) {
+                    paint.strokeWidth = fonts.dp(2.6f * (1f - t * 0.4f))
+                    paint.color = Color.argb(aIn, 255, 255, 255)
+                    canvas.drawCircle(cx, cy, rIn, paint)
+                }
+            }
+        }
+    }
+
+    private fun drawDetoxShield(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        gs: Float,
+        phase: Float,
+        blend: Float,
+        burst: Float,
+        burstOn: Boolean,
+        weight: Float = 0.08f
+    ) {
+        val breathScale = if (blend > 0.01f) 1f + sin(phase * 2.0 * PI).toFloat() * 0.032f * blend else 1f
+        val popScale = if (burst < 0.995f) {
+            val wave = sin(burst * PI).toFloat()
+            if (burstOn) 1f + wave * 0.12f else 1f - wave * 0.10f
+        } else 1f
+        val s = gs * breathScale * popScale
+        val color = blendArgb(WHITE_70, Color.WHITE, blend)
+        canvas.drawGlyph(Glyph.SHIELD, cx - s / 2f, cy - s / 2f, s, color, weight, paint, path)
+
+        val slash = (1f - blend).coerceIn(0f, 1f)
+        if (slash > 0.02f) {
+            val x0 = cx - s * 0.34f
+            val y0 = cy - s * 0.32f
+            val x1 = x0 + s * 0.68f * slash
+            val y1 = y0 + s * 0.68f * slash
+            paint.reset()
+            paint.isAntiAlias = true
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.SQUARE
+            paint.strokeWidth = s * weight * 0.95f
+            paint.color = Color.argb((215f * slash).toInt().coerceIn(0, 220), 255, 255, 255)
+            canvas.drawLine(x0, y0, x1, y1, paint)
         }
     }
 
@@ -343,7 +436,10 @@ class TileTextDrawer(private val fonts: MetroFonts) {
         w: Float,
         h: Float,
         st: DetoxState,
-        phase: Float
+        phase: Float,
+        blend: Float,
+        burst: Float,
+        burstOn: Boolean
     ) {
         val active = st.isActivelyProtecting
         val pad = medium * 0.065f
@@ -352,9 +448,8 @@ class TileTextDrawer(private val fonts: MetroFonts) {
         if (size == TileSize.SMALL) {
             val cx = w / 2f
             val cy = h / 2f
-            if (active) drawDetoxAura(canvas, cx, cy, w * 0.62f, phase)
-            val gs = w * 0.42f
-            canvas.drawGlyph(Glyph.SHIELD, cx - gs / 2f, cy - gs / 2f, gs, if (active) Color.WHITE else WHITE_70, 0.08f, paint, path)
+            drawDetoxAura(canvas, cx, cy, w * 0.62f, phase, blend, burst, burstOn)
+            drawDetoxShield(canvas, cx, cy, w * 0.42f, phase, blend, burst, burstOn, 0.08f)
             if (active && st.blockedToday > 0) {
                 textPaint.typeface = fonts.semibold
                 textPaint.textSize = spPx(w * 0.16f)
@@ -370,9 +465,8 @@ class TileTextDrawer(private val fonts: MetroFonts) {
         if (size == TileSize.WIDE) {
             val cx = medium * 0.5f
             val cy = h * 0.46f
-            if (active) drawDetoxAura(canvas, cx, cy, medium * 0.68f, phase)
-            val gs = medium * 0.34f
-            canvas.drawGlyph(Glyph.SHIELD, cx - gs / 2f, cy - gs / 2f, gs, if (active) Color.WHITE else WHITE_70, 0.075f, paint, path)
+            drawDetoxAura(canvas, cx, cy, medium * 0.68f, phase, blend, burst, burstOn)
+            drawDetoxShield(canvas, cx, cy, medium * 0.34f, phase, blend, burst, burstOn, 0.075f)
 
             paint.reset()
             paint.style = Paint.Style.FILL
@@ -423,16 +517,15 @@ class TileTextDrawer(private val fonts: MetroFonts) {
             return
         }
 
-        if (active) {
-            val auraCx = if (st.blockedToday > 0) w * 0.78f else w * 0.5f
-            val auraCy = if (st.blockedToday > 0) h * 0.34f else h * 0.42f
-            drawDetoxAura(canvas, auraCx, auraCy, medium * 0.64f, phase)
-        }
+        val showHeroCount = active && st.blockedToday > 0
+        val auraCx = if (showHeroCount) w * 0.76f else w * 0.5f
+        val auraCy = if (showHeroCount) h * 0.34f else h * 0.41f
+        drawDetoxAura(canvas, auraCx, auraCy, medium * 0.64f, phase, blend, burst, burstOn)
 
-        if (!active || st.blockedToday == 0) {
+        if (!showHeroCount) {
             val hint = when {
                 needPerm -> "tap to allow"
-                !st.enabled -> "tap to start"
+                !st.enabled -> "tap or swipe to start"
                 st.streakDays > 0 -> "protected · ${st.streakDays}d"
                 else -> "protected"
             }
@@ -440,11 +533,11 @@ class TileTextDrawer(private val fonts: MetroFonts) {
             textPaint.typeface = fonts.regular
             textPaint.textSize = spPx(medium * 0.08f)
             textPaint.letterSpacing = 0f
-            textPaint.color = if (active) Color.WHITE else WHITE_70
+            textPaint.color = blendArgb(WHITE_70, Color.WHITE, blend)
             val fm = textPaint.fontMetrics
             val gap = medium * 0.045f
             val top = (h - (gs + gap + (fm.descent - fm.ascent))) / 2f - medium * 0.04f
-            canvas.drawGlyph(Glyph.SHIELD, (w - gs) / 2f, top, gs, if (active) Color.WHITE else WHITE_70, 0.08f, paint, path)
+            drawDetoxShield(canvas, w / 2f, top + gs / 2f, gs, phase, blend, burst, burstOn, 0.08f)
             canvas.drawText(hint, (w - textPaint.measureText(hint)) / 2f, top + gs + gap - fm.ascent, textPaint)
             return
         }
