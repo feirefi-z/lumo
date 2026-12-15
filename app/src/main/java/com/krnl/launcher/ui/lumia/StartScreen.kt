@@ -740,7 +740,7 @@ class StartView(
         if (totalAlpha <= 0.005f) return
 
         val app = vis.app
-        if (app == null && vis.widgetKind == null) return
+        if (app == null && vis.widgetKind == null && !customWidgets.containsKey(tile.key)) return
 
         val sc = vis.scale.value
         val useFilter = !vis.tilt.isIdentity

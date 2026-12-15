@@ -1,9 +1,8 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **Fixed AI widgets not appearing on Start:** pinned custom widgets (`cw:*`) now properly show up on the Start screen.
-- **Fixed Updates showing stale cached versions:** opening **updates** now always checks GitHub for newer releases.
-- Includes the full `v1.0.18` general local widget engine (state, expressions, per-layer tap targets, repeating rows, timers, live web data, and visual self-check).
+- **Fixed custom AI widgets drawing blank on Start:** `StartView.drawTile` no longer skips custom widget tiles (`cw:*`), so pinned AI widgets actually render on your Start screen.
+- Includes all `v1.0.18`–`v1.0.19` general local widget engine and Updates screen fixes.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).
