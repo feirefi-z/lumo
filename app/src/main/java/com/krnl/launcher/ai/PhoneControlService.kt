@@ -395,12 +395,12 @@ class PhoneControlService : AccessibilityService() {
         main.postDelayed(stopWatching, 8_000L)
     }
 
-    private fun settle(minMs: Long = 350L, quietMs: Long = 300L, maxMs: Long = 2_500L) {
+    private fun settle(minMs: Long = 130L, quietMs: Long = 140L, maxMs: Long = 1_400L) {
         val start = SystemClock.uptimeMillis()
         Thread.sleep(minMs)
         while (SystemClock.uptimeMillis() - start < maxMs) {
             if (SystemClock.uptimeMillis() - lastEventAt >= quietMs) return
-            Thread.sleep(60L)
+            Thread.sleep(30L)
         }
     }
 
@@ -451,6 +451,7 @@ class PhoneControlService : AccessibilityService() {
             when (cmd) {
                 "screen" -> true to screen()
                 "tap" -> tapCmd(args, who, long = false)
+                "tap-text" -> tapTextCmd(args.joinToString(" "), who, long = false)
                 "hold" -> tapCmd(args, who, long = true)
                 "type" -> typeCmd(args)
                 "enter" -> enterCmd()
@@ -463,6 +464,7 @@ class PhoneControlService : AccessibilityService() {
                 "open" -> openCmd(args.joinToString(" "), who)
                 "url" -> urlCmd(args.firstOrNull().orEmpty(), who)
                 "wait" -> waitCmd(args)
+                "do" -> batchCmd(args, who)
                 "apps" -> true to apps()
                 "ask" -> askCmd(args.joinToString(" "), who)
                 else -> false to "unknown command \"$cmd\". Run: lumo help"
@@ -472,8 +474,8 @@ class PhoneControlService : AccessibilityService() {
         }
     }
 
-    private fun after(note: String): Pair<Boolean, String> {
-        settle()
+    private fun after(note: String, minMs: Long = 130L, quietMs: Long = 140L, maxMs: Long = 1_400L): Pair<Boolean, String> {
+        settle(minMs, quietMs, maxMs)
         return true to "$note\n\n${screen()}"
     }
 
@@ -620,6 +622,87 @@ class PhoneControlService : AccessibilityService() {
         return after("${if (long) "held" else "tapped"} \"$label\"")
     }
 
+    private fun tapTextCmd(query: String, who: String, long: Boolean): Pair<Boolean, String> {
+        val q = query.trim()
+        if (q.isEmpty()) return false to "usage: lumo tap-text \"label\""
+        screen()
+        var bestIdx = -1
+        var bestScore = 0
+        synchronized(this) {
+            for (i in nodes.indices) {
+                val n = nodes[i]
+                val lbl = labelOf(n)
+                if (lbl.isEmpty()) continue
+                val base = when {
+                    lbl.equals(q, ignoreCase = true) -> 10_000
+                    lbl.contains(q, ignoreCase = true) -> 6_000 - (lbl.length - q.length).coerceAtLeast(0) * 10
+                    else -> FuzzyMatcher.score(q, lbl)
+                }
+                if (base <= 0) continue
+                val bonus = if (n.isClickable || clickableAncestor(n) != null || n.isEditable) 400 else 0
+                val total = base + bonus
+                if (total > bestScore) {
+                    bestScore = total
+                    bestIdx = i + 1
+                }
+            }
+        }
+        if (bestIdx < 1) return false to "no item matching \"$q\" on screen.\n\n${screen()}"
+        return tapCmd(listOf(bestIdx.toString()), who, long)
+    }
+
+    private fun splitStepArgs(step: String): List<String> {
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        var quote = '\u0000'
+        var i = 0
+        while (i < step.length) {
+            val ch = step[i]
+            when {
+                quote != '\u0000' -> {
+                    if (ch == quote) {
+                        quote = '\u0000'
+                    } else if (ch == '\\' && i + 1 < step.length) {
+                        i++
+                        cur.append(step[i])
+                    } else {
+                        cur.append(ch)
+                    }
+                }
+                ch == '"' || ch == '\'' -> quote = ch
+                ch.isWhitespace() -> {
+                    if (cur.isNotEmpty()) {
+                        out += cur.toString()
+                        cur.setLength(0)
+                    }
+                }
+                else -> cur.append(ch)
+            }
+            i++
+        }
+        if (cur.isNotEmpty()) out += cur.toString()
+        return out
+    }
+
+    private fun batchCmd(steps: List<String>, who: String): Pair<Boolean, String> {
+        if (steps.isEmpty()) return false to "usage: lumo do \"open youtube\" \"tap-text Search\" \"type lofi\" \"enter\""
+        val log = ArrayList<String>(steps.size)
+        for (raw in steps.take(10)) {
+            val parts = splitStepArgs(raw.trim())
+            if (parts.isEmpty()) continue
+            val sub = parts[0].lowercase()
+            if (sub == "do") continue
+            val subArgs = parts.drop(1)
+            val (ok, res) = handle(sub, subArgs, who)
+            val summary = res.lineSequence().firstOrNull().orEmpty()
+            log += if (ok) "ok: $sub -> $summary" else "failed: $sub -> $summary"
+            if (!ok) {
+                return false to (log.joinToString("\n") + "\n\n${screen()}")
+            }
+        }
+        return true to (log.joinToString("\n") + "\n\n${screen()}")
+    }
+
     private fun riskyLabel(n: AccessibilityNodeInfo, target: AccessibilityNodeInfo?): String? {
         if (!AiHub.peek().let { it == null || it.askBeforeRisky }) return null
         val candidates = ArrayList<String>(4)
@@ -655,7 +738,7 @@ class PhoneControlService : AccessibilityService() {
         }
         val b = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) return false to "that field did not accept text"
-        return after("typed into \"${labelOf(field)}\"")
+        return after("typed into \"${labelOf(field)}\"", minMs = 70L, quietMs = 90L, maxMs = 800L)
     }
 
     private fun enterCmd(): Pair<Boolean, String> {
@@ -663,7 +746,7 @@ class PhoneControlService : AccessibilityService() {
         if (lumoInFront()) return false to inFrontMsg
         val field = rootNode()?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false to "no focused field"
         if (!field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return false to "the field ignored enter"
-        return after("pressed enter")
+        return after("pressed enter", minMs = 110L, quietMs = 130L, maxMs = 1_100L)
     }
 
     private fun scrollCmd(args: List<String>): Pair<Boolean, String> {
@@ -737,7 +820,7 @@ class PhoneControlService : AccessibilityService() {
             ?: return false to "${appLabel(pkg)} cannot be opened"
         announce(who, "opening ${appLabel(pkg)}")
         startActivity(intent)
-        settle(minMs = 900L, maxMs = 3_500L)
+        settle(minMs = 320L, quietMs = 180L, maxMs = 2_400L)
         return true to "opened ${appLabel(pkg)}\n\n${screen()}"
     }
 
@@ -752,7 +835,7 @@ class PhoneControlService : AccessibilityService() {
         val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_TASK_ON_HOME)
         if (intent.resolveActivity(packageManager) == null) return false to "nothing on the phone opens that link"
         startActivity(intent)
-        settle(minMs = 900L, maxMs = 3_500L)
+        settle(minMs = 320L, quietMs = 180L, maxMs = 2_400L)
         return true to "opened $raw\n\n${screen()}"
     }
 
@@ -764,7 +847,7 @@ class PhoneControlService : AccessibilityService() {
             awake()
             val s = screen()
             if (text.isEmpty() || s.contains(text, ignoreCase = true)) return true to "found \"$text\"\n\n$s"
-            Thread.sleep(500L)
+            Thread.sleep(150L)
         }
         return false to "\"$text\" did not appear within $secs s\n\n${screen()}"
     }

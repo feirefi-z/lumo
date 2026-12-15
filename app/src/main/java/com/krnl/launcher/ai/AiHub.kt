@@ -214,11 +214,19 @@ class AiHub private constructor(private val app: Context) {
     private val prefs: SharedPreferences = app.getSharedPreferences("lumo_ai", Context.MODE_PRIVATE)
     val state = StateHolder(initialState())
     private val control = Executors.newSingleThreadExecutor { r -> Thread(r, "lumo-control").apply { isDaemon = true } }
+    private val controlLock = Any()
     private val openDelta = HashSet<String>()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var runSeq = 0
     private val runIds = HashMap<String, Int>()
     private val installIds = HashMap<String, Int>()
+    private val bridge by lazy {
+        LocalBridgeServer(
+            tokenProvider = { token },
+            onCmd = { cmd, args, who -> executeCommandSync(cmd, args, who) },
+            onEvent = { chat, kind, body -> mainHandler.post { onEvent(chat, kind, body) } }
+        )
+    }
 
     @Volatile var accentColor: Int = 0xFF1BA1E2.toInt()
     @Volatile var chatVisible: String? = null
@@ -565,15 +573,29 @@ class AiHub private constructor(private val app: Context) {
         saveThreads()
         val run = ++runSeq
         runIds[threadId] = run
-        val started = Termux.script(app, "lumo-run", listOf(agent, threadId, session, model), stdin = msg) { r ->
-            mainHandler.postDelayed({
-                if (threadId in state.value.running && runIds[threadId] == run) {
-                    val why = r.error ?: r.stderr.lines().filter { it.isNotBlank() }.takeLast(2).joinToString(" ").ifBlank { "the agent stopped without answering" }
-                    finish(threadId, "error: $why")
-                }
-            }, 4_000L)
+        val port = bridge.ensureStarted()
+        val launchRun = {
+            val started = Termux.script(app, "lumo-run", listOf(agent, threadId, session, model, port.toString()), stdin = msg) { r ->
+                mainHandler.postDelayed({
+                    if (threadId in state.value.running && runIds[threadId] == run) {
+                        val why = r.error ?: r.stderr.lines().filter { it.isNotBlank() }.takeLast(2).joinToString(" ").ifBlank { "the agent stopped without answering" }
+                        finish(threadId, "error: $why")
+                    }
+                }, 4_000L)
+            }
+            if (!started) finish(threadId, "error: could not reach Termux")
         }
-        if (!started) finish(threadId, "error: could not reach Termux")
+        if (!scriptsCurrent()) {
+            val script = setupScript()
+            Termux.run(app, Termux.BASH, listOf("-s"), stdin = script, timeoutMs = 15_000L) { r ->
+                if (r.stdout.contains("LUMO_READY")) {
+                    prefs.edit().putInt(K_PUSHED, script.hashCode()).apply()
+                }
+                launchRun()
+            }
+        } else {
+            launchRun()
+        }
     }
 
     fun stop(agent: String) {
@@ -648,6 +670,21 @@ class AiHub private constructor(private val app: Context) {
         saveThreads()
         val thread = state.value.thread(threadId) ?: return
         if (chatVisible != thread.agent && chatVisible != thread.id) notifyDone(thread)
+    }
+
+    private fun executeCommandSync(cmd: String, args: List<String>, who: String): Pair<Boolean, String> = synchronized(controlLock) {
+        val service = PhoneControlService.instance
+        if (cmd == "shot") {
+            if (service != null) onAction(displayName(who), "taking a screenshot")
+            val b64 = service?.screenshotBase64()
+            return@synchronized if (b64 != null) {
+                true to b64
+            } else {
+                false to (if (service == null) OFF else "could not take a screenshot")
+            }
+        }
+        if (service == null) return@synchronized false to OFF
+        service.handle(cmd, args, displayName(who))
     }
 
     internal fun onCommand(id: String, cmd: String, args: List<String>, who: String) {

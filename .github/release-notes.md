@@ -1,8 +1,9 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **Fixed Instagram Reels & Explore blocking:** tapping Reels, tapping Explore, or swiping sideways into Reels now snaps smoothly back to Instagram Home without exiting Instagram, looping, or falsely blocking DMs/Profile.
-- **Fixed repeat blocking after first toast:** showing the `detox` pill (or SystemUI/keyboard events) no longer blinds Accessibility detection inside watched apps.
+- **3x–5x faster AI Mode:** replaced slow `am broadcast` + file-polling IPC with a local `127.0.0.1` HTTP bridge (~900ms → ~6ms per command + instant streaming replies).
+- **Multi-step action batching (`lumo do`) & `lumo tap-text`:** agents can now chain open, search, type, and enter in a single turn with tighter screen-settle timing.
+- **Auto-syncing Termux scripts:** existing AI Mode setups upgrade automatically on your next message.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).

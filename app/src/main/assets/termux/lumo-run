@@ -9,6 +9,7 @@ agent="$1"
 CHAT="$2"
 resume="$3"
 model="$4"
+export LUMO_PORT="${5:-}"
 TOKEN=$(cat "$HOME/.lumo/token")
 prompt=$(cat)
 run="$HOME/.lumo/run"
@@ -17,6 +18,14 @@ echo $$ > "$run/$CHAT.pid"
 seq=0
 ev() {
   seq=$((seq + 1))
+  if [ -n "$LUMO_PORT" ] && [ "$LUMO_PORT" != "0" ]; then
+    printf '%s' "$2" | curl -sS --max-time 3 -o /dev/null \
+      -X POST "http://127.0.0.1:$LUMO_PORT/ev" \
+      -H "X-Lumo-Token: $TOKEN" \
+      -H "X-Lumo-Chat: $CHAT" \
+      -H "X-Lumo-Kind: $1" \
+      --data-binary @- >/dev/null 2>&1 && return 0
+  fi
   am broadcast -n "$LUMO_PKG/com.krnl.launcher.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_EVENT" \
     --es t "$TOKEN" --es chat "$CHAT" --es k "$1" --es b "$2" --ei n "$seq" >/dev/null 2>&1
 }

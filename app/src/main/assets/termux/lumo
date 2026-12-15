@@ -7,19 +7,46 @@ case "$cmd" in
 esac
 token=$(cat "$HOME/.lumo/token" 2>/dev/null)
 [ -n "$token" ] || { echo "lumo: not linked to Lumo yet, open ai mode in Lumo settings" >&2; exit 2; }
-id="$$-$RANDOM-$EPOCHREALTIME"
-id="${id/./}"
-inbox="$HOME/.lumo/inbox"
-mkdir -p "$inbox"
 sep=$'\x1f'
 joined=""
 for a in "$@"; do joined+="$a$sep"; done
 limit=45
 case "$cmd" in
   ask) limit=200 ;;
-  tap|hold|url) limit=110 ;;
+  tap|tap-text|hold|url|do) limit=110 ;;
   wait) limit=$(( ${2:-10} + 30 )) ;;
 esac
+if [ -n "$LUMO_PORT" ] && [ "$LUMO_PORT" != "0" ]; then
+  out_file="$HOME/.lumo/inbox/http-$$-$RANDOM"
+  mkdir -p "$HOME/.lumo/inbox"
+  code=$(printf '%s' "$joined" | curl -sS --max-time "$limit" \
+    -o "$out_file" -w '%{http_code}' \
+    -X POST "http://127.0.0.1:$LUMO_PORT/cmd" \
+    -H "X-Lumo-Token: $token" \
+    -H "X-Lumo-Cmd: $cmd" \
+    -H "X-Lumo-Who: ${LUMO_AGENT:-an agent}" \
+    --data-binary @- 2>/dev/null)
+  if [ "$code" = "200" ] || [ "$code" = "422" ]; then
+    if [ "$cmd" = "shot" ] && [ "$code" = "200" ]; then
+      shots="$HOME/.lumo/shots"
+      mkdir -p "$shots"
+      shot_path="$shots/shot-$(date +%s)-$$.jpg"
+      base64 -d < "$out_file" > "$shot_path" 2>/dev/null
+      rm -f "$out_file"
+      echo "$shot_path"
+      exit 0
+    fi
+    cat "$out_file"
+    rm -f "$out_file"
+    [ "$code" = "200" ]
+    exit $?
+  fi
+  rm -f "$out_file"
+fi
+id="$$-$RANDOM-$EPOCHREALTIME"
+id="${id/./}"
+inbox="$HOME/.lumo/inbox"
+mkdir -p "$inbox"
 am broadcast -n "$LUMO_PKG/com.krnl.launcher.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_CMD" \
   --es t "$token" --es id "$id" --es c "$cmd" --es a "$joined" --es who "${LUMO_AGENT:-an agent}" >/dev/null 2>&1 \
   || { echo "lumo: could not reach Lumo" >&2; exit 3; }

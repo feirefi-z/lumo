@@ -9,6 +9,7 @@ Act (each prints the new screen afterwards, numbers change after every command)
   lumo open <app>             open an app by name, for example: lumo open whatsapp
   lumo url <uri>              open a link or deep link: https://..., tel:..., geo:..., https://wa.me/<number>
   lumo tap <n>                tap item n from the last screen
+  lumo tap-text "<label>"     find and tap a visible button/field by its label
   lumo tap <x> <y>            tap a point in screen pixels
   lumo hold <n>               long-press item n
   lumo type "<text>" [n]      put text into the focused field, or into item n
@@ -17,6 +18,7 @@ Act (each prints the new screen afterwards, numbers change after every command)
   lumo swipe x1 y1 x2 y2 [ms] swipe between two points
   lumo back | home | recents | notifications
   lumo wait "<text>" [secs]   wait until text appears on screen (default 10 s)
+  lumo do "<s1>" "<s2>" ...   run multiple steps back-to-back in one call and print the final screen
 
 Ask the user
   lumo ask "<question>"       shows a yes/no box on the phone and prints yes or no
