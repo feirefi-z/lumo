@@ -32,6 +32,7 @@ import com.krnl.launcher.ai.AiChatActivity
 import com.krnl.launcher.ai.AiHub
 import com.krnl.launcher.ai.Termux
 import com.krnl.launcher.data.model.AppEntry
+import com.krnl.launcher.data.repository.CustomWidgetRefresher
 import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.detox.DetoxHub
 import com.krnl.launcher.domain.CustomWidgetKeys
@@ -639,6 +640,14 @@ class MainActivity : Activity() {
                 ctrl.unpin(key)
             })
             CustomWidgetKeys.idOf(key)?.let { cid ->
+                add("edit with ai" to {
+                    setEditKeyState(null)
+                    if (hub.state.value.anyReady) {
+                        AiChatActivity.launch(this@MainActivity, hub.lastAgent, widgetMaker = true, editWidgetId = cid)
+                    } else {
+                        openAiSetup()
+                    }
+                })
                 add("delete widget" to {
                     setEditKeyState(null)
                     ctrl.deleteCustomWidget(cid)
@@ -671,9 +680,21 @@ class MainActivity : Activity() {
         val store = CustomWidgetStore.get(this)
         val spec = store.getByKey(key) ?: return
         val act = spec.onTap.trim()
-        if (act.isEmpty()) return
+        if (act.isEmpty()) {
+            if (spec.dataUrl.isNotEmpty() && spec.dataMap.isNotEmpty()) {
+                CustomWidgetRefresher.refreshNow(store, spec.id) { ok ->
+                    if (ok) showToast("updated ${spec.title}")
+                }
+            }
+            return
+        }
         if (store.applyTap(spec.id) != null) return
         when {
+            act.equals("refresh", ignoreCase = true) -> {
+                CustomWidgetRefresher.refreshNow(store, spec.id) { ok ->
+                    showToast(if (ok) "updated ${spec.title}" else "couldn't refresh")
+                }
+            }
             act.startsWith("open:", ignoreCase = true) -> {
                 val query = act.substringAfter(':').trim()
                 val match = allApps().firstOrNull {
@@ -723,6 +744,15 @@ class MainActivity : Activity() {
                     closeWidgets()
                     startView.revealBottom()
                     if (pager.currentPage != 0) pager.setPage(0, animate = true)
+                    if (spec.dataUrl.isNotEmpty()) CustomWidgetRefresher.refreshNow(customStore, spec.id)
+                }
+            },
+            onEditCustom = { spec ->
+                closeWidgets(immediate = true)
+                if (hub.state.value.anyReady) {
+                    AiChatActivity.launch(this, hub.lastAgent, widgetMaker = true, editWidgetId = spec.id)
+                } else {
+                    openAiSetup()
                 }
             },
             onDeleteCustom = { spec ->
@@ -1517,6 +1547,7 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(prewarmAppList)
         mainHandler.postDelayed(prewarmAppList, 450L)
         if (aiSetupOverlay != null) hub.refresh()
+        CustomWidgetRefresher.refreshDue(CustomWidgetStore.get(this), uiState.pinned)
         detox.refreshClock()
         welcomeOverlay?.refreshPerms()
         permissionsOverlay?.refreshPerms()

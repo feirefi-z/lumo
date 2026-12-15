@@ -52,6 +52,19 @@ class CustomWidgetStore private constructor(app: Context) {
         return next
     }
 
+    fun updateFetched(updated: CustomWidgetSpec) {
+        widgets.update { list ->
+            list.map { cur ->
+                if (cur.id == updated.id) {
+                    cur.copy(vars = updated.vars, lastFetchMs = updated.lastFetchMs)
+                } else {
+                    cur
+                }
+            }
+        }
+        persist()
+    }
+
     private fun persist() {
         prefs.edit().putString(K_LIST, CustomWidgetCodec.encodeList(widgets.value)).apply()
     }

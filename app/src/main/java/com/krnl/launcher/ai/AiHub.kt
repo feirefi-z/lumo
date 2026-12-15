@@ -14,6 +14,7 @@ import android.os.Build
 import android.provider.Settings
 import com.krnl.launcher.AppEntryPoints
 import com.krnl.launcher.R
+import com.krnl.launcher.data.repository.CustomWidgetRefresher
 import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.domain.CustomWidgetCodec
 import com.krnl.launcher.domain.CustomWidgetKeys
@@ -540,7 +541,7 @@ class AiHub private constructor(private val app: Context) {
         state.update { it.copy(activeThreads = it.activeThreads - agent) }
     }
 
-    fun send(agent: String, text: String, widgetMaker: Boolean = false) {
+    fun send(agent: String, text: String, widgetMaker: Boolean = false, editWidgetId: String? = null) {
         val msg = text.trim()
         if (msg.isEmpty()) return
         val existing = state.value.activeThread(agent)
@@ -597,7 +598,9 @@ class AiHub private constructor(private val app: Context) {
             val existingWidgets = CustomWidgetStore.get(app).list().take(12).joinToString(", ") { "${it.id} (${it.title})" }
             buildString {
                 append(WIDGET_MAKER_PROMPT)
-                if (existingWidgets.isNotEmpty()) {
+                if (!editWidgetId.isNullOrBlank()) {
+                    append("\nEditing existing widget id: ").append(editWidgetId).append(" (run `lumo widget-get ").append(editWidgetId).append("` first, then save with the same id).")
+                } else if (existingWidgets.isNotEmpty()) {
                     append("\nExisting user widgets: ").append(existingWidgets)
                 }
                 append("\n\nUser request:\n").append(msg)
@@ -711,6 +714,9 @@ class AiHub private constructor(private val app: Context) {
                 val parsed = CustomWidgetCodec.parseSingle(raw)
                     ?: return false to "invalid widget JSON: need at least title/id and layers array"
                 val saved = store.save(parsed)
+                if (saved.dataUrl.isNotEmpty() && saved.dataMap.isNotEmpty()) {
+                    CustomWidgetRefresher.refreshNow(store, saved.id)
+                }
                 val agent = AGENTS.firstOrNull { it.second == displayName(who) || it.first.equals(who, ignoreCase = true) }?.first
                 mainHandler.post {
                     val s = state.value
@@ -726,6 +732,11 @@ class AiHub private constructor(private val app: Context) {
                     }
                 }
                 true to "saved widget id=${saved.id} title=\"${saved.title}\" size=${saved.size.name.lowercase()} layers=${saved.layers.size}"
+            }
+            "widget-get" -> {
+                val id = CustomWidgetKeys.sanitizeId(args.firstOrNull().orEmpty())
+                val spec = store.get(id) ?: return false to "widget $id not found"
+                true to CustomWidgetCodec.toJson(spec).toString()
             }
             "widget-list" -> {
                 val list = store.list()

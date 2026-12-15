@@ -92,4 +92,34 @@ class CustomWidgetTest {
         assertTrue(CustomWidgetKeys.isCustom("cw:clk"))
         assertEquals("clk", CustomWidgetKeys.idOf("cw:clk"))
     }
+
+    @Test
+    fun appliesFetchedJsonWithPathsComputedExpressionsAndSeries() {
+        val spec = CustomWidgetSpec(
+            id = "live",
+            title = "Live",
+            dataUrl = "https://example.com/api",
+            dataMap = mapOf(
+                "val" to "data.items.0.current",
+                "prev" to "data.items.0.previous",
+                "last" to "data.series.-1",
+                "pct" to "=pct(val,prev)",
+                "diff" to "=diff(val,prev)",
+                "series" to "data.series"
+            ),
+            refreshMins = 10
+        )
+        val body = """{"data":{"items":[{"current":110.5,"previous":100.0}],"series":[10,20,30,50]}}"""
+        val updated = CustomWidgetCodec.applyFetchedJson(spec, body, nowMs = 999L)
+        assertNotNull(updated)
+        updated!!
+        assertEquals("110.50", updated.vars["val"])
+        assertEquals("100", updated.vars["prev"])
+        assertEquals("50", updated.vars["last"])
+        assertEquals("+10.50%", updated.vars["pct"])
+        assertEquals("+10.50", updated.vars["diff"])
+        val series = CustomWidgetCodec.parseSeries(updated.vars["series"])
+        assertEquals(listOf(0f, 0.25f, 0.5f, 1f), series)
+        assertEquals(999L, updated.lastFetchMs)
+    }
 }

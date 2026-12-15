@@ -29,6 +29,7 @@ import com.krnl.launcher.ai.AiState
 import com.krnl.launcher.ai.ChatLine
 import com.krnl.launcher.ai.ChatThread
 import com.krnl.launcher.ai.ModelOption
+import com.krnl.launcher.data.repository.CustomWidgetRefresher
 import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.TileSize
@@ -335,12 +336,14 @@ class ChatView(
     private val onSettings: (() -> Unit)? = null,
     private val onPinWidget: ((CustomWidgetSpec) -> Boolean)? = null,
     private val isWidgetPinned: ((String) -> Boolean)? = null,
-    initialWidgetMaker: Boolean = false
+    initialWidgetMaker: Boolean = false,
+    initialEditWidgetId: String? = null
 ) : FrameLayout(context) {
 
     private var st: AiState = hub.state.value
     private var imeBottomPx = 0
     private var widgetMaker = initialWidgetMaker
+    private var editWidgetId: String? = initialEditWidgetId
     private val rendered = ArrayList<ChatLine>()
     private val lineViews = ArrayList<View>()
     private var renderedThreadId: String? = null
@@ -402,11 +405,19 @@ class ChatView(
 
     val currentAgent: String get() = agent
 
-    fun setWidgetMakerMode(enabled: Boolean) {
-        if (widgetMaker == enabled) return
+    fun setWidgetMakerMode(enabled: Boolean, startFresh: Boolean = false, targetWidgetId: String? = null) {
         widgetMaker = enabled
+        editWidgetId = if (enabled) targetWidgetId else null
+        if (enabled && startFresh) {
+            hub.newChat(agent)
+            renderedThreadId = null
+            rendered.clear()
+            lineViews.clear()
+            messages.removeAllViews()
+        }
         updateModeUi()
         renderEmpty(st.agent(agent))
+        if (enabled && startFresh) sync(force = true)
     }
 
     fun refreshWidgetCards() {
@@ -591,7 +602,7 @@ class ChatView(
             includeFontPadding = false
             setPadding(fonts.dpi(4f), fonts.dpi(4f), fonts.dpi(8f), fonts.dpi(4f))
             isClickable = true
-            setOnClickListener { setWidgetMakerMode(true) }
+            setOnClickListener { setWidgetMakerMode(true, startFresh = true) }
         }
         modeRow.apply {
             setPadding(0, 0, 0, fonts.dpi(8f))
@@ -835,6 +846,10 @@ class ChatView(
         emptyBox.addView(TextView(context).apply {
             text = when {
                 !ready -> "${info?.name ?: agent} isn't set up yet"
+                widgetMaker && !editWidgetId.isNullOrBlank() -> {
+                    val name = CustomWidgetStore.get(context).get(editWidgetId!!)?.title ?: editWidgetId!!
+                    "tell ${info?.name ?: agent} how to update $name"
+                }
                 widgetMaker -> "describe any widget to build it"
                 else -> "ask ${info?.name} to do something"
             }
@@ -855,6 +870,7 @@ class ChatView(
             })
             return
         }
+        if (widgetMaker) return
         emptyBox.addView(TextView(context).apply {
             text = "TRY ASKING"
             typeface = fonts.semibold
@@ -862,19 +878,11 @@ class ChatView(
             setTextColor(metro.subtle)
             setPadding(0, fonts.dpi(18f), 0, fonts.dpi(6f))
         })
-        val starters = if (widgetMaker) {
-            listOf(
-                "minimal dark exam countdown to march 1",
-                "water tracker with neon progress ring, goal 8 glasses",
-                "retro terminal digital clock with live battery bar"
-            )
-        } else {
-            listOf(
-                "what's the weather today?",
-                "open whatsapp and check my latest message",
-                "summarize what's on my screen"
-            )
-        }
+        val starters = listOf(
+            "what's the weather today?",
+            "open whatsapp and check my latest message",
+            "summarize what's on my screen"
+        )
         for (s in starters) {
             emptyBox.addView(TextView(context).apply {
                 text = s
@@ -946,7 +954,13 @@ class ChatView(
             attachTilt()
             setOnClickListener {
                 val updated = store.applyTap(spec.id)
-                if (updated != null) update(updated, metro)
+                if (updated != null) {
+                    update(updated, metro)
+                } else if (spec.dataUrl.isNotEmpty()) {
+                    CustomWidgetRefresher.refreshNow(store, spec.id) { ok ->
+                        if (ok) store.get(spec.id)?.let { update(it, metro) }
+                    }
+                }
             }
         }
         card.addView(preview, LinearLayout.LayoutParams(previewW, previewH))
@@ -1410,7 +1424,9 @@ class ChatView(
             return
         }
         field.setText("")
-        hub.send(agent, text, widgetMaker = widgetMaker)
+        val targetEdit = editWidgetId
+        editWidgetId = null
+        hub.send(agent, text, widgetMaker = widgetMaker, editWidgetId = targetEdit)
     }
 
     private fun scrollToEnd() {

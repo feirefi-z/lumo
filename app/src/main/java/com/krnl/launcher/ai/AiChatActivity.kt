@@ -72,6 +72,8 @@ class AiChatActivity : Activity() {
         hub.lastAgent = initialAgent
 
         val initialWidgetMaker = intent?.getBooleanExtra(EXTRA_WIDGET_MAKER, false) == true
+        val initialEditWidgetId = intent?.getStringExtra(EXTRA_EDIT_WIDGET_ID)
+        if (initialWidgetMaker) hub.newChat(initialAgent)
         root = FrameLayout(this)
         chatView = ChatView(
             this, fonts, metro, hub, initialAgent, topInsetPx, bottomInsetPx,
@@ -100,7 +102,8 @@ class AiChatActivity : Activity() {
                 }
             },
             isWidgetPinned = { key -> krnl.startRepository.state.value.tiles.any { it.key == key } },
-            initialWidgetMaker = initialWidgetMaker
+            initialWidgetMaker = initialWidgetMaker,
+            initialEditWidgetId = initialEditWidgetId
         )
         statusBarScrim = View(this).apply { setBackgroundColor(metro.bg) }
         root.addView(chatView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -197,7 +200,7 @@ class AiChatActivity : Activity() {
         hub.lastAgent = agent
         chatView.switchToAgent(agent)
         if (intent.getBooleanExtra(EXTRA_WIDGET_MAKER, false)) {
-            chatView.setWidgetMakerMode(true)
+            chatView.setWidgetMakerMode(true, startFresh = true, targetWidgetId = intent.getStringExtra(EXTRA_EDIT_WIDGET_ID))
         }
         if (resumed) hub.chatVisible = agent
         hub.status()
@@ -293,14 +296,22 @@ class AiChatActivity : Activity() {
 
     companion object {
         const val EXTRA_WIDGET_MAKER = "widget_maker"
+        const val EXTRA_EDIT_WIDGET_ID = "edit_widget_id"
 
-        fun launch(context: Context, agent: String? = null, threadId: String? = null, widgetMaker: Boolean = false) {
+        fun launch(
+            context: Context,
+            agent: String? = null,
+            threadId: String? = null,
+            widgetMaker: Boolean = false,
+            editWidgetId: String? = null
+        ) {
             val intent = Intent(context, AiChatActivity::class.java)
                 .setAction(AiHub.ACTION_CHAT)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             if (!agent.isNullOrBlank()) intent.putExtra(AiHub.EXTRA_AGENT, agent)
             if (!threadId.isNullOrBlank()) intent.putExtra(AiHub.EXTRA_THREAD, threadId)
             if (widgetMaker) intent.putExtra(EXTRA_WIDGET_MAKER, true)
+            if (!editWidgetId.isNullOrBlank()) intent.putExtra(EXTRA_EDIT_WIDGET_ID, editWidgetId)
             context.startActivity(intent)
         }
     }

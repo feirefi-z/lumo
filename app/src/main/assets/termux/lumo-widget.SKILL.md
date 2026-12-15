@@ -12,6 +12,7 @@ lumo widget-save '<SINGLE_LINE_JSON>'
 ```
 
 Other commands:
+- `lumo widget-get <id>` — print an existing widget's JSON before modifying it
 - `lumo widget-list` — inspect existing custom widgets (`id | title | size | layers`)
 - `lumo widget-pin <id>` — pin directly to Start (only if the user asks; chat already shows an "add to start" button)
 - `lumo widget-delete <id>` — delete a custom widget
@@ -30,22 +31,38 @@ All positions and sizes are normalized `0.0` to `1.0` so widgets scale crisply o
   "bgAngle": 135,
   "borderColor": "#26FFFFFF",
   "borderWidth": 0.012,
-  "onTap": "" | "increment" | "increment:5" | "decrement" | "reset" | "toggle" | "open:<app>" | "url:<https://...>" | "prompt:<text>",
+  "onTap": "" | "refresh" | "increment" | "increment:5" | "decrement" | "reset" | "toggle" | "open:<app>" | "url:<https://...>" | "prompt:<text>",
   "counter": 0,
   "counterMax": 8,
   "toggled": false,
-  "vars": {"key": "value"},
+  "vars": {"key": "fallback"},
+  "dataUrl": "https://any-public-json-api.example/endpoint",
+  "dataMap": {
+    "val": "nested.path.0.field",
+    "prev": "nested.path.0.previous",
+    "pct": "=pct(val,prev)",
+    "diff": "=diff(val,prev)",
+    "series": "nested.path.0.history_array"
+  },
+  "refreshMins": 15,
   "layers": []
 }
 ```
+
+### Live API Auto-Refresh (Zero AI on Refresh)
+Whenever a widget needs live internet data (weather, prices, scores, stats, feeds — any HTTPS JSON endpoint):
+- Set `dataUrl` to the HTTPS JSON endpoint, `dataMap` to dot-paths (supports array indices including `-1` for last element, plus computed `=pct(a,b)` and `=diff(a,b)`), and `refreshMins` (e.g. `15`).
+- Set `onTap: "refresh"` (or leave `onTap` empty) so tapping the tile fetches fresh data directly in Lumo (<300ms, no AI).
+- Always put sensible initial values in `vars` as fallbacks (you can optionally test the URL once with `curl` to verify the exact JSON path before calling `lumo widget-save`).
+- If a `dataMap` path points to a JSON array of numbers (like a price history or hourly forecast), Lumo normalizes it to `0..1` and stores it in that var — bind it to any `path` or `bars` layer with `"seriesVar": "<varName>"` for live sparklines and bar charts!
 
 ### Layer Types (drawn back-to-front, max 48)
 - `rect`: `x, y, w, h, r, fill, stroke, strokeWidth, alpha`, optional `progressExpr: "counter" | "battery" | "toggle"` (scales `w` live 0..1)
 - `circle`: `cx, cy, r, fill, stroke, strokeWidth, alpha`
 - `arc`: `cx, cy, r, startAngle (-90 = top), sweepAngle, stroke, strokeWidth, fill, cap ("round"|"butt"), alpha`, optional `sweepExpr: "counter" | "battery" | "hour" | "minute" | "second"`
 - `line`: `x1, y1, x2, y2, stroke, strokeWidth, cap, alpha`
-- `path`: `points: [[x,y], ...], closed, fill, stroke, strokeWidth, alpha` (sparklines, waveforms, custom icons, polygons)
-- `bars`: `x, y, w, h, values: [0..1, ...], color, bgColor, gap, r, alpha` (bar charts, habit strips, equalizers)
+- `path`: `points: [[x,y], ...]` OR `seriesVar` with `x, y, w, h` bounds, `closed, fill, stroke, strokeWidth, alpha` (live sparklines, waveforms, custom icons, polygons)
+- `bars`: `x, y, w, h, values: [0..1, ...]` OR `seriesVar`, `color, bgColor, gap, r, alpha` (live bar charts, habit strips, equalizers)
 - `text`: `text, x, y, w (default 0.9), size (fraction of tile height, 0.04..0.7), color, weight ("light"|"semilight"|"regular"|"semibold"|"bold"|"mono"), align ("left"|"center"|"right"), maxLines, alpha`
   - For `align: "center"`, `x` is the horizontal center (e.g., `x: 0.5`). For `align: "right"`, `x` is the right edge.
 

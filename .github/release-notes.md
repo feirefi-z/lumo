@@ -1,9 +1,9 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **AI Widget Maker mode:** toggle `mode · widget maker` in AI Mode to describe any custom widget in any style (gradients, progress rings, charts, clocks, countdowns, interactive counters) and see a live interactive preview right in chat with a one-tap **add to start** button.
-- **`lumo-widget` skill:** auto-installed for both Antigravity and Claude Code so agents build and iterate on widgets in one shot with minimal token overhead.
-- **AI Widgets in Lumo launcher:** open **widgets** to browse live previews of your AI-made widgets, pin/unpin/resize/delete them, or tap **make with ai** to build a new one.
+- **Live API auto-refresh for custom widgets:** widgets can now fetch any HTTPS JSON API directly inside Lumo (auto-refreshing on schedule or on tap — zero AI calls, zero Termux needed) with dot-path mapping, `=pct`/`=diff` expressions, and live sparklines/bar charts (`seriesVar`).
+- **Edit any widget with AI:** long-press any AI widget on Start or in **widgets** → **edit with ai** to modify its design, layout, or data source in place.
+- **Cleaner Widget Maker UX:** always opens a fresh conversation when switching to Widget Maker, with no clutter or starter suggestions.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).

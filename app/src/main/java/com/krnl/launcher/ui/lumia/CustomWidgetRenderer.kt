@@ -119,9 +119,9 @@ object CustomWidgetRenderer {
                 "circle" -> drawCircle(canvas, layer, w, h, minDim, metro)
                 "arc" -> drawArc(canvas, layer, spec, w, h, minDim, metro, now, batPct)
                 "line" -> drawLine(canvas, layer, w, h, minDim, metro)
-                "path" -> drawPath(canvas, layer, w, h, minDim, metro)
+                "path" -> drawPath(canvas, layer, spec, w, h, minDim, metro)
                 "text" -> drawText(canvas, layer, spec, w, h, metro, fonts, now, batPct, charging)
-                "bars" -> drawBars(canvas, layer, w, h, minDim, metro)
+                "bars" -> drawBars(canvas, layer, spec, w, h, minDim, metro)
             }
         }
 
@@ -283,13 +283,28 @@ object CustomWidgetRenderer {
         canvas.drawLine(l.x1 * w, l.y1 * h, l.x2 * w, l.y2 * h, strokePaint)
     }
 
-    private fun drawPath(canvas: Canvas, l: WidgetLayer, w: Float, h: Float, minDim: Float, metro: Metro) {
-        if (l.points.size < 2) return
+    private fun drawPath(canvas: Canvas, l: WidgetLayer, spec: CustomWidgetSpec, w: Float, h: Float, minDim: Float, metro: Metro) {
+        val pts: List<Pair<Float, Float>> = if (l.seriesVar.isNotEmpty()) {
+            val series = CustomWidgetCodec.parseSeries(spec.vars[l.seriesVar])
+            if (series.size >= 2) {
+                val bx = l.x
+                val by = l.y
+                val bw = if (l.w > 0f) l.w else 0.84f
+                val bh = if (l.h > 0f) l.h else 0.3f
+                val denom = (series.size - 1).coerceAtLeast(1).toFloat()
+                series.mapIndexed { i, v -> (bx + (i / denom) * bw) to (by + (1f - v) * bh) }
+            } else {
+                l.points
+            }
+        } else {
+            l.points
+        }
+        if (pts.size < 2) return
         path.reset()
-        val first = l.points[0]
+        val first = pts[0]
         path.moveTo(first.first * w, first.second * h)
-        for (i in 1 until l.points.size) {
-            val p = l.points[i]
+        for (i in 1 until pts.size) {
+            val p = pts[i]
             path.lineTo(p.first * w, p.second * h)
         }
         if (l.closed) path.close()
@@ -312,8 +327,13 @@ object CustomWidgetRenderer {
         }
     }
 
-    private fun drawBars(canvas: Canvas, l: WidgetLayer, w: Float, h: Float, minDim: Float, metro: Metro) {
-        val n = l.values.size
+    private fun drawBars(canvas: Canvas, l: WidgetLayer, spec: CustomWidgetSpec, w: Float, h: Float, minDim: Float, metro: Metro) {
+        val vals = if (l.seriesVar.isNotEmpty()) {
+            CustomWidgetCodec.parseSeries(spec.vars[l.seriesVar]).ifEmpty { l.values }
+        } else {
+            l.values
+        }
+        val n = vals.size
         if (n == 0) return
         val bx = l.x * w
         val by = l.y * h
@@ -332,7 +352,7 @@ object CustomWidgetRenderer {
                 rect.set(left, by, left + barW, by + bh)
                 if (rad > 0f) canvas.drawRoundRect(rect, rad, rad, fillPaint) else canvas.drawRect(rect, fillPaint)
             }
-            val vh = bh * l.values[i].coerceIn(0f, 1f)
+            val vh = bh * vals[i].coerceIn(0f, 1f)
             if (vh > 0f && fgC != Color.TRANSPARENT) {
                 fillPaint.color = withAlpha(fgC, l.alpha)
                 rect.set(left, by + bh - vh, left + barW, by + bh)

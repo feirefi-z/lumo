@@ -25,6 +25,7 @@ Ask the user
 
 Custom widgets
   lumo widget-save '<json>'   save or update a custom Lumo widget (shows live preview in chat)
+  lumo widget-get <id>        print a saved custom widget's JSON
   lumo widget-list            list saved custom widgets
   lumo widget-pin <id>        pin a custom widget to the Start screen
   lumo widget-delete <id>     delete a custom widget

@@ -1110,12 +1110,14 @@ class WidgetPickerView(
     private var customWidgets: List<CustomWidgetSpec> = emptyList(),
     private val onPick: (WidgetKind) -> Unit,
     private val onPickCustom: (CustomWidgetSpec) -> Unit = {},
+    private val onEditCustom: (CustomWidgetSpec) -> Unit = {},
     private val onDeleteCustom: (CustomWidgetSpec) -> Unit = {},
     private val onMakeWithAi: () -> Unit = {}
 ) : FrameLayout(context) {
 
     private val subViews = HashMap<WidgetKind, TextView>()
     private val customSubViews = HashMap<String, TextView>()
+    private var menuOverlay: FrameLayout? = null
     private val scroll = ScrollView(context).apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
@@ -1225,7 +1227,7 @@ class WidgetPickerView(
                 attachTilt()
                 setOnClickListener { onPickCustom(spec) }
                 setOnLongClickListener {
-                    onDeleteCustom(spec)
+                    showCustomMenu(spec)
                     true
                 }
             }
@@ -1317,7 +1319,7 @@ class WidgetPickerView(
         for (spec in customWidgets) {
             val on = spec.tileKey in pinned
             customSubViews[spec.tileKey]?.apply {
-                text = if (on) "on start · tap to remove · hold to delete" else "${spec.size.name.lowercase()} · tap to add · hold to delete"
+                text = if (on) "on start · tap to remove · hold for options" else "${spec.size.name.lowercase()} · tap to add · hold for options"
                 setTextColor(if (on) metro.accent else metro.subtle)
             }
         }
@@ -1328,5 +1330,36 @@ class WidgetPickerView(
                 setTextColor(if (on) metro.accent else metro.subtle)
             }
         }
+    }
+
+    private fun showCustomMenu(spec: CustomWidgetSpec) {
+        dismissMenu()
+        val wrap = FrameLayout(context).apply {
+            setBackgroundColor(SCRIM_40)
+            isClickable = true
+            setOnClickListener { dismissMenu() }
+        }
+        val items = listOf(
+            "edit with ai" to {
+                dismissMenu()
+                onEditCustom(spec)
+            },
+            "delete widget" to {
+                dismissMenu()
+                onDeleteCustom(spec)
+            }
+        )
+        val sheet = ContextMenuView(context, fonts, metro, items) { dismissMenu() }
+        wrap.addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            bottomMargin = bottomInsetPx
+        })
+        menuOverlay = wrap
+        addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun dismissMenu() {
+        val m = menuOverlay ?: return
+        removeView(m)
+        menuOverlay = null
     }
 }

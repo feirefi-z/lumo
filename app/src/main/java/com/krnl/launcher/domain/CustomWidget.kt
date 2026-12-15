@@ -54,6 +54,7 @@ data class WidgetLayer(
     val closed: Boolean = false,
     val points: List<Pair<Float, Float>> = emptyList(),
     val values: List<Float> = emptyList(),
+    val seriesVar: String = "",
     val bgColor: String = "",
     val gap: Float = 0.02f
 )
@@ -72,6 +73,10 @@ data class CustomWidgetSpec(
     val counterMax: Int = 100,
     val toggled: Boolean = false,
     val vars: Map<String, String> = emptyMap(),
+    val dataUrl: String = "",
+    val dataMap: Map<String, String> = emptyMap(),
+    val refreshMins: Int = 0,
+    val lastFetchMs: Long = 0L,
     val layers: List<WidgetLayer> = emptyList(),
     val updatedAtMs: Long = 0L
 ) {
@@ -142,6 +147,14 @@ object CustomWidgetCodec {
             for ((k, v) in w.vars) vObj.put(k, v)
             put("vars", vObj)
         }
+        if (w.dataUrl.isNotEmpty()) put("dataUrl", w.dataUrl)
+        if (w.dataMap.isNotEmpty()) {
+            val mObj = JSONObject()
+            for ((k, v) in w.dataMap) mObj.put(k, v)
+            put("dataMap", mObj)
+        }
+        if (w.refreshMins > 0) put("refreshMins", w.refreshMins)
+        if (w.lastFetchMs > 0L) put("lastFetchMs", w.lastFetchMs)
         put("updatedAtMs", w.updatedAtMs)
         val arr = JSONArray()
         for (l in w.layers.take(MAX_LAYERS)) arr.put(layerToJson(l))
@@ -187,6 +200,7 @@ object CustomWidgetCodec {
             for (v in l.values) vals.put(v.toDouble())
             put("values", vals)
         }
+        if (l.seriesVar.isNotEmpty()) put("seriesVar", l.seriesVar)
         if (l.bgColor.isNotEmpty()) put("bgColor", l.bgColor)
         put("gap", l.gap.toDouble())
     }
@@ -225,6 +239,18 @@ object CustomWidgetCodec {
                 vars[k] = vObj.optString(k, "")
             }
         }
+        val dataUrl = o.optString("dataUrl", "").trim().take(512)
+        val dataMap = LinkedHashMap<String, String>()
+        o.optJSONObject("dataMap")?.let { mObj ->
+            val keys = mObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = mObj.optString(k, "").trim()
+                if (v.isNotEmpty()) dataMap[k] = v
+            }
+        }
+        val refreshMins = o.optInt("refreshMins", if (dataUrl.isNotEmpty()) 15 else 0).coerceIn(0, 1440)
+        val lastFetchMs = o.optLong("lastFetchMs", 0L).coerceAtLeast(0L)
         val layers = ArrayList<WidgetLayer>()
         o.optJSONArray("layers")?.let { arr ->
             val limit = arr.length().coerceAtMost(MAX_LAYERS)
@@ -248,6 +274,10 @@ object CustomWidgetCodec {
             counterMax = counterMax,
             toggled = toggled,
             vars = vars,
+            dataUrl = dataUrl,
+            dataMap = dataMap,
+            refreshMins = refreshMins,
+            lastFetchMs = lastFetchMs,
             layers = layers,
             updatedAtMs = updated
         )
@@ -300,6 +330,7 @@ object CustomWidgetCodec {
             closed = o.optBoolean("closed", false),
             points = pts,
             values = vals,
+            seriesVar = o.optString("seriesVar", "").trim(),
             bgColor = o.optString("bgColor", "").trim(),
             gap = o.optDouble("gap", 0.02).toFloat().coerceIn(0f, 0.2f)
         )
@@ -325,6 +356,109 @@ object CustomWidgetCodec {
     fun daysUntil(isoDate: String, today: LocalDate = LocalDate.now()): Long? {
         val target = runCatching { LocalDate.parse(isoDate.trim()) }.getOrNull() ?: return null
         return ChronoUnit.DAYS.between(today, target).coerceAtLeast(0L)
+    }
+
+    fun extractJsonPath(root: Any?, path: String): Any? {
+        var cur: Any? = root
+        for (seg in path.split('.')) {
+            val s = seg.trim()
+            if (s.isEmpty()) continue
+            cur = when (cur) {
+                is JSONObject -> if (cur.has(s) && !cur.isNull(s)) cur.get(s) else return null
+                is JSONArray -> {
+                    val idx = s.toIntOrNull() ?: return null
+                    val actual = if (idx < 0) cur.length() + idx else idx
+                    if (actual in 0 until cur.length() && !cur.isNull(actual)) cur.get(actual) else return null
+                }
+                else -> return null
+            }
+        }
+        return cur
+    }
+
+    fun applyFetchedJson(spec: CustomWidgetSpec, jsonBody: String, nowMs: Long = System.currentTimeMillis()): CustomWidgetSpec? {
+        val trimmed = jsonBody.trim()
+        val root: Any = when {
+            trimmed.startsWith("{") -> runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+            trimmed.startsWith("[") -> runCatching { JSONArray(trimmed) }.getOrNull() ?: return null
+            else -> return null
+        }
+        val nextVars = LinkedHashMap(spec.vars)
+        val rawNums = HashMap<String, Double>()
+        for ((k, expr) in spec.dataMap) {
+            if (expr.startsWith("=")) continue
+            val v = extractJsonPath(root, expr) ?: continue
+            when (v) {
+                is JSONArray -> {
+                    val nums = ArrayList<Double>(v.length())
+                    for (i in 0 until v.length()) {
+                        if (!v.isNull(i)) {
+                            val d = v.optDouble(i, Double.NaN)
+                            if (!d.isNaN() && !d.isInfinite()) nums.add(d)
+                        }
+                    }
+                    if (nums.isNotEmpty()) {
+                        val minV = nums.min()
+                        val maxV = nums.max()
+                        val span = (maxV - minV).takeIf { it > 1e-9 } ?: 1.0
+                        val norm = nums.takeLast(32).joinToString(",") { n ->
+                            String.format(Locale.US, "%.3f", ((n - minV) / span).coerceIn(0.0, 1.0))
+                        }
+                        nextVars[k] = norm
+                    }
+                }
+                is Number -> {
+                    val d = v.toDouble()
+                    rawNums[k] = d
+                    nextVars[k] = formatNumber(d)
+                }
+                else -> {
+                    val s = v.toString().trim()
+                    s.toDoubleOrNull()?.let { rawNums[k] = it }
+                    nextVars[k] = s
+                }
+            }
+        }
+        for ((k, expr) in spec.dataMap) {
+            if (!expr.startsWith("=")) continue
+            val fn = expr.removePrefix("=").trim()
+            val open = fn.indexOf('(')
+            val close = fn.lastIndexOf(')')
+            if (open <= 0 || close <= open) continue
+            val op = fn.substring(0, open).trim().lowercase(Locale.ROOT)
+            val args = fn.substring(open + 1, close).split(',').map { it.trim() }
+            if (args.size != 2) continue
+            val a = rawNums[args[0]] ?: nextVars[args[0]]?.toDoubleOrNull() ?: continue
+            val b = rawNums[args[1]] ?: nextVars[args[1]]?.toDoubleOrNull() ?: continue
+            when (op) {
+                "pct" -> if (kotlin.math.abs(b) > 1e-9) {
+                    val p = ((a - b) / b) * 100.0
+                    val sign = if (p >= 0.0) "+" else ""
+                    nextVars[k] = String.format(Locale.US, "%s%.2f%%", sign, p)
+                }
+                "diff" -> {
+                    val d = a - b
+                    val sign = if (d >= 0.0) "+" else ""
+                    nextVars[k] = "$sign${formatNumber(d)}"
+                }
+            }
+        }
+        return spec.copy(vars = nextVars, lastFetchMs = nowMs)
+    }
+
+    private fun formatNumber(d: Double): String {
+        val abs = kotlin.math.abs(d)
+        return when {
+            abs == kotlin.math.floor(abs) && abs < 1_000_000.0 -> d.toLong().toString()
+            abs >= 100.0 -> String.format(Locale.US, "%.2f", d)
+            abs >= 1.0 -> String.format(Locale.US, "%.2f", d)
+            else -> String.format(Locale.US, "%.4f", d)
+        }
+    }
+
+    fun parseSeries(raw: String?): List<Float> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(',').mapNotNull { it.trim().toFloatOrNull()?.coerceIn(0f, 1f) }
     }
 
     private val tokenRegex = Regex("\\{\\{([^}]+)\\}\\}")
