@@ -1107,12 +1107,7 @@ class MainActivity : Activity() {
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationX(0f).setDuration(300L).setInterpolator(MetroEase).start()
-        if (updater.state is Updater.State.Idle ||
-            updater.state is Updater.State.Failed ||
-            (updater.state is Updater.State.Available && updater.latestInfo?.notes.isNullOrBlank())
-        ) {
-            updater.check()
-        }
+        updater.check()
     }
 
     private fun closeUpdate(immediate: Boolean = false) {
