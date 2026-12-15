@@ -48,7 +48,10 @@ class DetoxLogicTest {
         )
         val igMatch = DetoxLogic.matchPackage(igBoth, "com.instagram.android") as DetoxMatch.Feed
         assertTrue(igMatch.fullViewIds.contains("com.instagram.android:id/clips_viewer_view_pager"))
-        assertTrue(igMatch.fullViewIds.contains("com.instagram.android:id/search_grid_container"))
+        assertTrue(igMatch.fullViewIds.contains("com.instagram.android:id/explore_action_bar"))
+        assertTrue(igMatch.selectedTabIds.contains("com.instagram.android:id/clips_tab"))
+        assertTrue(igMatch.selectedTabIds.contains("com.instagram.android:id/search_tab"))
+        assertEquals("com.instagram.android:id/feed_tab", igMatch.exitTabId)
         assertEquals("blocking reels & explore", DetoxLogic.summaryForApp(DetoxPresets.ALL.first { it.id == "instagram" }, igBoth.enabledOptions))
     }
 

@@ -1,8 +1,8 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **Seamless update reload:** Lumo now automatically snaps right back to Start on Android 14+ after self-updating instead of dropping out of the launcher.
-- **Combined changelogs:** skipping multiple versions now shows highlights from every release you missed in one list.
+- **Fixed Instagram Reels & Explore blocking:** tapping Reels, tapping Explore, or swiping sideways into Reels now snaps smoothly back to Instagram Home without exiting Instagram, looping, or falsely blocking DMs/Profile.
+- **Fixed repeat blocking after first toast:** showing the `detox` pill (or SystemUI/keyboard events) no longer blinds Accessibility detection inside watched apps.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).

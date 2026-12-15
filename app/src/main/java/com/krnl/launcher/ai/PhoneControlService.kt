@@ -46,7 +46,11 @@ class PhoneControlService : AccessibilityService() {
     @Volatile private var detoxWatchingFeed = false
     private var lastDetoxBlockAt = 0L
     private var lastDetoxScanAt = 0L
+    private var detoxRecheckPkg = ""
     private val detoxBounds = Rect()
+    private val detoxVisible = Rect()
+    private val detoxScreen = Rect()
+    private val detoxRecheck = Runnable { runDetoxRecheck() }
     private val nodes = ArrayList<AccessibilityNodeInfo>(128)
     private var fonts: MetroFonts? = null
     private var overlay: ActionOverlay? = null
@@ -65,6 +69,7 @@ class PhoneControlService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        main.removeCallbacks(detoxRecheck)
         overlay?.hide(immediate = true)
         instance = null
         AiHub.peek()?.onControlChanged()
@@ -73,6 +78,7 @@ class PhoneControlService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(detoxRecheck)
         overlay?.hide(immediate = true)
         instance = null
         AiHub.peek()?.onControlChanged()
@@ -84,20 +90,30 @@ class PhoneControlService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         lastEventAt = now
         if (event == null || watching) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName || pkg == "com.android.systemui") {
-            if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+        val evPkg = event.packageName?.toString()
+        if (evPkg == "com.android.systemui" || evPkg == packageName) {
+            val activePkg = rootInActiveWindow?.packageName?.toString()
+            if (activePkg != null && activePkg != "com.android.systemui" && DetoxHub.get(this).matchForPackage(activePkg) == null) {
+                if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+                cancelDetoxRecheck()
+            }
             return
         }
+        val pkg = evPkg ?: return
         val hub = DetoxHub.get(this)
         val match = hub.matchForPackage(pkg)
         if (match == null) {
-            if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+            val activePkg = rootInActiveWindow?.packageName?.toString()
+            if (activePkg == null || activePkg == pkg || DetoxHub.get(this).matchForPackage(activePkg) == null) {
+                if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+                cancelDetoxRecheck()
+            }
             return
         }
         when (match) {
             is DetoxMatch.WholeApp -> {
                 if (detoxWatchingFeed) setDetoxWatchingFeed(false)
+                cancelDetoxRecheck()
                 if (now - lastDetoxBlockAt < 1000L) return
                 lastDetoxBlockAt = now
                 hub.recordBlock(match.label)
@@ -106,33 +122,94 @@ class PhoneControlService : AccessibilityService() {
             }
             is DetoxMatch.Feed -> {
                 if (!detoxWatchingFeed) setDetoxWatchingFeed(true)
-                if (now - lastDetoxBlockAt < 1200L) return
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastDetoxScanAt < 180L) return
+                val cooldown = if (match.exitTabId.isNotEmpty()) 650L else 1100L
+                val sinceBlock = now - lastDetoxBlockAt
+                if (sinceBlock < cooldown) {
+                    scheduleDetoxRecheck(pkg, (cooldown - sinceBlock + 60L).coerceAtLeast(180L))
+                    return
+                }
+                val isTransitionEvent = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                    event.eventType == AccessibilityEvent.TYPE_VIEW_SELECTED ||
+                    event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+                    event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                val sinceScan = now - lastDetoxScanAt
+                if (!isTransitionEvent && sinceScan < 140L) {
+                    scheduleDetoxRecheck(pkg, 180L)
+                    return
+                }
                 lastDetoxScanAt = now
-                val root = rootInActiveWindow ?: return
-                if (root.packageName?.toString() != pkg) return
-                if (isFeedVisible(root, match.fullViewIds)) {
-                    lastDetoxBlockAt = now
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    hub.recordBlock(match.label)
-                    flashDetox(match.actionLabel)
+                if (!scanFeedNow(pkg, match, hub) && isTransitionEvent) {
+                    scheduleDetoxRecheck(pkg, 260L)
                 }
             }
             is DetoxMatch.Browser -> {
                 if (!detoxWatchingFeed) setDetoxWatchingFeed(true)
-                if (now - lastDetoxBlockAt < 1400L) return
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastDetoxScanAt < 260L) return
-                lastDetoxScanAt = now
-                val root = rootInActiveWindow ?: return
-                if (root.packageName?.toString() != pkg) return
-                if (isBlockedBrowserUrl(root, match.urlBarIds, match.blockedNeedles)) {
-                    lastDetoxBlockAt = now
-                    performGlobalAction(GLOBAL_ACTION_BACK)
-                    hub.recordBlock(match.label)
-                    flashDetox(match.actionLabel)
+                val sinceBlock = now - lastDetoxBlockAt
+                if (sinceBlock < 1400L) {
+                    scheduleDetoxRecheck(pkg, (1400L - sinceBlock + 60L).coerceAtLeast(240L))
+                    return
                 }
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastDetoxScanAt < 240L) {
+                    scheduleDetoxRecheck(pkg, 280L)
+                    return
+                }
+                lastDetoxScanAt = now
+                scanBrowserNow(pkg, match, hub)
             }
         }
+    }
+
+    private fun scheduleDetoxRecheck(pkg: String, delayMs: Long) {
+        detoxRecheckPkg = pkg
+        main.removeCallbacks(detoxRecheck)
+        main.postDelayed(detoxRecheck, delayMs)
+    }
+
+    private fun cancelDetoxRecheck() {
+        detoxRecheckPkg = ""
+        main.removeCallbacks(detoxRecheck)
+    }
+
+    private fun runDetoxRecheck() {
+        if (watching) return
+        val pkg = detoxRecheckPkg
+        if (pkg.isEmpty()) return
+        val hub = DetoxHub.get(this)
+        val match = hub.matchForPackage(pkg) ?: return
+        val now = SystemClock.uptimeMillis()
+        lastDetoxScanAt = now
+        when (match) {
+            is DetoxMatch.Feed -> {
+                val cooldown = if (match.exitTabId.isNotEmpty()) 650L else 1100L
+                if (now - lastDetoxBlockAt >= cooldown) scanFeedNow(pkg, match, hub)
+            }
+            is DetoxMatch.Browser -> {
+                if (now - lastDetoxBlockAt >= 1400L) scanBrowserNow(pkg, match, hub)
+            }
+            is DetoxMatch.WholeApp -> Unit
+        }
+    }
+
+    private fun scanFeedNow(pkg: String, match: DetoxMatch.Feed, hub: DetoxHub): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pkg) return false
+        if (!isFeedVisible(root, match)) return false
+        lastDetoxBlockAt = SystemClock.uptimeMillis()
+        exitBlockedFeed(root, match.exitTabId)
+        hub.recordBlock(match.label)
+        flashDetox(match.actionLabel)
+        return true
+    }
+
+    private fun scanBrowserNow(pkg: String, match: DetoxMatch.Browser, hub: DetoxHub): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pkg) return false
+        if (!isBlockedBrowserUrl(root, match.urlBarIds, match.blockedNeedles)) return false
+        lastDetoxBlockAt = SystemClock.uptimeMillis()
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        hub.recordBlock(match.label)
+        flashDetox(match.actionLabel)
+        return true
     }
 
     private fun isBlockedBrowserUrl(root: AccessibilityNodeInfo, urlBarIds: List<String>, needles: List<String>): Boolean {
@@ -147,22 +224,71 @@ class PhoneControlService : AccessibilityService() {
         return false
     }
 
-    private fun isFeedVisible(root: AccessibilityNodeInfo, fullIds: List<String>): Boolean {
+    private fun isNodeSelected(node: AccessibilityNodeInfo): Boolean {
+        if (node.isSelected) return true
+        val count = node.childCount.coerceAtMost(6)
+        for (i in 0 until count) {
+            if (node.getChild(i)?.isSelected == true) return true
+        }
+        return false
+    }
+
+    private fun isFeedVisible(root: AccessibilityNodeInfo, match: DetoxMatch.Feed): Boolean {
         val dm = resources.displayMetrics
+        detoxScreen.set(0, 0, dm.widthPixels, dm.heightPixels)
+
+        if (match.exitTabId.isNotEmpty()) {
+            val homeTabs = runCatching { root.findAccessibilityNodeInfosByViewId(match.exitTabId) }.getOrNull()
+            if (homeTabs != null && homeTabs.any { it.isVisibleToUser && isNodeSelected(it) }) {
+                return false
+            }
+        }
+
+        for (tabId in match.selectedTabIds) {
+            val tabs = runCatching { root.findAccessibilityNodeInfosByViewId(tabId) }.getOrNull() ?: continue
+            for (t in tabs) {
+                if (t.isVisibleToUser && isNodeSelected(t)) return true
+            }
+        }
+
         val minH = (dm.heightPixels * 0.45f).toInt()
-        val minW = (dm.widthPixels * 0.45f).toInt()
-        for (id in fullIds) {
+        val minW = (dm.widthPixels * 0.60f).toInt()
+        for (id in match.fullViewIds) {
             val found = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull() ?: continue
             if (found.isEmpty()) continue
-            val isThinIndicator = id.endsWith("reel_progress_bar") || id.endsWith("reel_vod_link")
+            val isThinIndicator = id.endsWith("reel_progress_bar") ||
+                id.endsWith("reel_vod_link") ||
+                id.endsWith("explore_action_bar") ||
+                id.endsWith("explore_action_bar_container")
             for (n in found) {
                 if (!n.isVisibleToUser) continue
-                if (isThinIndicator) return true
                 n.getBoundsInScreen(detoxBounds)
-                if (detoxBounds.height() >= minH && detoxBounds.width() >= minW) return true
+                if (!detoxVisible.setIntersect(detoxBounds, detoxScreen)) continue
+                if (isThinIndicator) {
+                    if (detoxVisible.width() >= minW && detoxVisible.height() >= 8) return true
+                } else if (detoxVisible.height() >= minH && detoxVisible.width() >= minW) {
+                    return true
+                }
             }
         }
         return false
+    }
+
+    private fun exitBlockedFeed(root: AccessibilityNodeInfo, exitTabId: String) {
+        if (exitTabId.isNotEmpty()) {
+            val homeTabs = runCatching { root.findAccessibilityNodeInfosByViewId(exitTabId) }.getOrNull()
+            val tab = homeTabs?.firstOrNull { it.isVisibleToUser }
+            if (tab != null) {
+                if (tab.isClickable && tab.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+                tab.getBoundsInScreen(detoxBounds)
+                if (!detoxBounds.isEmpty) {
+                    val p = Path().apply { moveTo(detoxBounds.centerX().toFloat(), detoxBounds.centerY().toFloat()) }
+                    val stroke = GestureDescription.StrokeDescription(p, 0L, 40L)
+                    if (runCatching { dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null) }.getOrDefault(false)) return
+                }
+            }
+        }
+        performGlobalAction(GLOBAL_ACTION_BACK)
     }
 
     private fun closeBlockedApp(pkg: String) {
@@ -248,12 +374,16 @@ class PhoneControlService : AccessibilityService() {
         val info = serviceInfo ?: return
         info.eventTypes = when {
             watching -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
-            detoxWatchingFeed -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            detoxWatchingFeed -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                AccessibilityEvent.TYPE_VIEW_SCROLLED or
+                AccessibilityEvent.TYPE_VIEW_CLICKED or
+                AccessibilityEvent.TYPE_VIEW_SELECTED
             else -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         }
         info.notificationTimeout = when {
             watching -> 80L
-            detoxWatchingFeed -> 180L
+            detoxWatchingFeed -> 120L
             else -> 400L
         }
         serviceInfo = info

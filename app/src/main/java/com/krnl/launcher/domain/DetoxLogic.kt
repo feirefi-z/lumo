@@ -8,6 +8,7 @@ data class DetoxOption(
     val description: String,
     val kind: DetoxOptionKind,
     val viewIdNeedles: List<String> = emptyList(),
+    val selectedTabIds: List<String> = emptyList(),
     val browserUrlNeedles: List<String> = emptyList(),
     val defaultEnabled: Boolean = false
 )
@@ -16,7 +17,8 @@ data class DetoxAppSpec(
     val id: String,
     val label: String,
     val packages: Set<String>,
-    val options: List<DetoxOption>
+    val options: List<DetoxOption>,
+    val exitTabId: String = ""
 )
 
 sealed interface DetoxMatch {
@@ -27,7 +29,9 @@ sealed interface DetoxMatch {
     data class Feed(
         override val label: String,
         override val actionLabel: String,
-        val fullViewIds: List<String>
+        val fullViewIds: List<String>,
+        val selectedTabIds: List<String> = emptyList(),
+        val exitTabId: String = ""
     ) : DetoxMatch
     data class Browser(
         override val label: String,
@@ -115,6 +119,7 @@ object DetoxPresets {
             id = "instagram",
             label = "Instagram",
             packages = setOf("com.instagram.android", "com.instagram.lite"),
+            exitTabId = "feed_tab",
             options = listOf(
                 DetoxOption(
                     id = "ig:reels",
@@ -125,8 +130,10 @@ object DetoxPresets {
                         "clips_viewer_view_pager",
                         "clips_video_container",
                         "clips_swipe_refresh_container",
-                        "clips_viewer_root"
+                        "clips_viewer_container",
+                        "root_clips_layout"
                     ),
+                    selectedTabIds = listOf("clips_tab"),
                     browserUrlNeedles = listOf("instagram.com/reel", "instagram.com/reels"),
                     defaultEnabled = true
                 ),
@@ -136,10 +143,11 @@ object DetoxPresets {
                     description = "closes explore discovery feed",
                     kind = DetoxOptionKind.FEED,
                     viewIdNeedles = listOf(
-                        "search_grid_container",
-                        "explore_grid",
-                        "discovery_grid_recycler_view"
+                        "explore_action_bar",
+                        "explore_action_bar_container",
+                        "grid_card_layout_container"
                     ),
+                    selectedTabIds = listOf("search_tab"),
                     browserUrlNeedles = listOf("instagram.com/explore"),
                     defaultEnabled = false
                 ),
@@ -369,11 +377,15 @@ object DetoxLogic {
             val feedOpts = app.options.filter { it.kind == DetoxOptionKind.FEED && it.id in state.enabledOptions }
             if (feedOpts.isNotEmpty()) {
                 val ids = feedOpts.flatMap { opt -> opt.viewIdNeedles.map { "$packageName:id/$it" } }
+                val tabIds = feedOpts.flatMap { opt -> opt.selectedTabIds.map { "$packageName:id/$it" } }
+                val exitTab = if (app.exitTabId.isNotEmpty()) "$packageName:id/${app.exitTabId}" else ""
                 val targetName = if (feedOpts.size == 1) feedOpts.first().label.lowercase() else "feed"
                 return DetoxMatch.Feed(
                     label = "${app.label} $targetName",
                     actionLabel = "$targetName closed",
-                    fullViewIds = ids
+                    fullViewIds = ids,
+                    selectedTabIds = tabIds,
+                    exitTabId = exitTab
                 )
             }
             return null
