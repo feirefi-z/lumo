@@ -688,7 +688,11 @@ class ChatView(
         for (i in lines.indices) {
             if (i < rendered.size) {
                 if (rendered[i] != lines[i]) {
-                    bindLineView(lineViews[i], lines[i])
+                    val v = lineViews[i]
+                    if (rendered[i].role != lines[i].role) {
+                        v.layoutParams = lineParams(lines[i])
+                    }
+                    bindLineView(v, lines[i])
                     rendered[i] = lines[i]
                     changed = true
                 }
@@ -814,6 +818,10 @@ class ChatView(
     private fun bindLineView(v: View, l: ChatLine) {
         val tv = v as TextView
         tv.setTextIsSelectable(l.role == 'a')
+        tv.setOnLongClickListener(null)
+        tv.setLineSpacing(0f, 1f)
+        tv.maxLines = Int.MAX_VALUE
+        tv.ellipsize = null
         when (l.role) {
             'u' -> {
                 tv.text = l.text
@@ -847,6 +855,7 @@ class ChatView(
                 tv.background = null
                 tv.setPadding(0, 0, 0, 0)
                 tv.maxLines = 2
+                tv.ellipsize = TextUtils.TruncateAt.END
             }
             else -> {
                 tv.text = l.text

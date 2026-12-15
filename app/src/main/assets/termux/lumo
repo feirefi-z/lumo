@@ -22,6 +22,7 @@ if [ -n "$LUMO_PORT" ] && [ "$LUMO_PORT" != "0" ]; then
   code=$(printf '%s' "$joined" | curl -sS --max-time "$limit" \
     -o "$out_file" -w '%{http_code}' \
     -X POST "http://127.0.0.1:$LUMO_PORT/cmd" \
+    -H "Expect:" \
     -H "X-Lumo-Token: $token" \
     -H "X-Lumo-Cmd: $cmd" \
     -H "X-Lumo-Who: ${LUMO_AGENT:-an agent}" \

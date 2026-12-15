@@ -93,11 +93,25 @@ data class AiState(
 
 object ChatHistoryCodec {
     const val MAX_THREADS = 40
-    const val MAX_LINES = 80
+    const val MAX_LINES = 240
     private const val SEP_THREAD = "\u001C"
     private const val SEP_FIELD = "\u001D"
     private const val SEP_LINE = "\u001E"
     private const val SEP_ROLE = "\u001F"
+
+    fun trimLines(lines: List<ChatLine>, max: Int = MAX_LINES): List<ChatLine> {
+        if (lines.size <= max) return lines
+        var excess = lines.size - max
+        val kept = ArrayList<ChatLine>(max)
+        for (l in lines) {
+            if (excess > 0 && l.role == 't') {
+                excess--
+            } else {
+                kept.add(l)
+            }
+        }
+        return if (kept.size <= max) kept else kept.takeLast(max)
+    }
 
     fun titleFrom(firstMessage: String): String {
         val clean = firstMessage.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
@@ -109,7 +123,7 @@ object ChatHistoryCodec {
 
     fun encodeThreads(threads: List<ChatThread>): String =
         threads.sortedByDescending { it.updatedAtMs }.take(MAX_THREADS).joinToString(SEP_THREAD) { t ->
-            val lines = t.lines.takeLast(MAX_LINES).joinToString(SEP_LINE) { l ->
+            val lines = trimLines(t.lines).joinToString(SEP_LINE) { l ->
                 "${l.role}$SEP_ROLE${clean(l.text)}"
             }
             listOf(
@@ -151,7 +165,7 @@ object ChatHistoryCodec {
                     sessionId = p[3],
                     model = p[4],
                     updatedAtMs = p[5].toLongOrNull() ?: 0L,
-                    lines = lines.takeLast(MAX_LINES)
+                    lines = trimLines(lines)
                 )
             )
         }
@@ -181,7 +195,7 @@ object ChatHistoryCodec {
                         sessionId = sessionFor(k),
                         model = "",
                         updatedAtMs = nowMs - idx,
-                        lines = lines.takeLast(MAX_LINES)
+                        lines = trimLines(lines)
                     )
                 )
             }
@@ -560,7 +574,7 @@ class AiHub private constructor(private val app: Context) {
             state.update { s ->
                 val next = s.threads.map { t ->
                     if (t.id == threadId) {
-                        val lines = (t.lines + ChatLine('u', msg)).takeLast(ChatHistoryCodec.MAX_LINES)
+                        val lines = ChatHistoryCodec.trimLines(t.lines + ChatLine('u', msg))
                         t.copy(updatedAtMs = now, model = model, lines = lines)
                     } else {
                         t
@@ -635,7 +649,7 @@ class AiHub private constructor(private val app: Context) {
                         } else {
                             t.lines + ChatLine('a', body)
                         }
-                        t.copy(updatedAtMs = System.currentTimeMillis(), lines = next.takeLast(ChatHistoryCodec.MAX_LINES))
+                        t.copy(updatedAtMs = System.currentTimeMillis(), lines = ChatHistoryCodec.trimLines(next))
                     }
                 } else if (body.isNotBlank()) {
                     openDelta.add(targetId)
@@ -739,7 +753,7 @@ class AiHub private constructor(private val app: Context) {
             val list = t.lines + line
             t.copy(
                 updatedAtMs = now,
-                lines = if (list.size > ChatHistoryCodec.MAX_LINES) list.takeLast(ChatHistoryCodec.MAX_LINES) else list
+                lines = ChatHistoryCodec.trimLines(list)
             )
         }
     }

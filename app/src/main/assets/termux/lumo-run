@@ -21,6 +21,7 @@ ev() {
   if [ -n "$LUMO_PORT" ] && [ "$LUMO_PORT" != "0" ]; then
     printf '%s' "$2" | curl -sS --max-time 3 -o /dev/null \
       -X POST "http://127.0.0.1:$LUMO_PORT/ev" \
+      -H "Expect:" \
       -H "X-Lumo-Token: $TOKEN" \
       -H "X-Lumo-Chat: $CHAT" \
       -H "X-Lumo-Kind: $1" \

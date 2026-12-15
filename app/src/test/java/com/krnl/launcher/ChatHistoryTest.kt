@@ -45,7 +45,7 @@ class ChatHistoryTest {
 
     @Test
     fun capsThreadsAndLines() {
-        val manyLines = (1..120).map { ChatLine('u', "line $it") }
+        val manyLines = (1..300).map { ChatLine('u', "line $it") }
         val manyThreads = (1..55).map { i ->
             ChatThread("t$i", "claude", "chat $i", updatedAtMs = i.toLong(), lines = manyLines)
         }
@@ -53,7 +53,21 @@ class ChatHistoryTest {
         assertEquals(ChatHistoryCodec.MAX_THREADS, decoded.size)
         assertEquals("t55", decoded.first().id)
         assertEquals(ChatHistoryCodec.MAX_LINES, decoded.first().lines.size)
-        assertEquals("line 120", decoded.first().lines.last().text)
+        assertEquals("line 300", decoded.first().lines.last().text)
+    }
+
+    @Test
+    fun trimLinesDropsOldestToolTracesFirst() {
+        val lines = buildList {
+            add(ChatLine('u', "first prompt"))
+            repeat(10) { i -> add(ChatLine('t', "tool $i")) }
+            add(ChatLine('a', "final answer"))
+        }
+        val trimmed = ChatHistoryCodec.trimLines(lines, max = 5)
+        assertEquals(5, trimmed.size)
+        assertEquals(ChatLine('u', "first prompt"), trimmed.first())
+        assertEquals(ChatLine('a', "final answer"), trimmed.last())
+        assertEquals(listOf("tool 7", "tool 8", "tool 9"), trimmed.filter { it.role == 't' }.map { it.text })
     }
 
     @Test
