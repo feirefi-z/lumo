@@ -23,6 +23,8 @@ import android.window.OnBackInvokedDispatcher
 import com.krnl.launcher.KrnlApplication
 import com.krnl.launcher.MainActivity
 import com.krnl.launcher.R
+import com.krnl.launcher.data.repository.CustomWidgetStore
+import com.krnl.launcher.domain.StartLayout
 import com.krnl.launcher.ui.lumia.ChatView
 import com.krnl.launcher.ui.lumia.Metro
 import com.krnl.launcher.ui.lumia.MetroFonts
@@ -69,6 +71,7 @@ class AiChatActivity : Activity() {
         val initialAgent = resolveInitialAgent(intent)
         hub.lastAgent = initialAgent
 
+        val initialWidgetMaker = intent?.getBooleanExtra(EXTRA_WIDGET_MAKER, false) == true
         root = FrameLayout(this)
         chatView = ChatView(
             this, fonts, metro, hub, initialAgent, topInsetPx, bottomInsetPx,
@@ -83,7 +86,21 @@ class AiChatActivity : Activity() {
                 hub.lastAgent = a
                 if (resumed) hub.chatVisible = a
             },
-            onToast = { showToast(it) }
+            onToast = { showToast(it) },
+            onPinWidget = { spec ->
+                val cur = krnl.startRepository.state.value.tiles
+                if (cur.any { it.key == spec.tileKey }) {
+                    false
+                } else if (cur.size >= StartLayout.MAX_TILES) {
+                    showToast("start is full")
+                    false
+                } else {
+                    krnl.startRepository.updateTiles { StartLayout.pin(it, spec.tileKey, spec.size) }
+                    true
+                }
+            },
+            isWidgetPinned = { key -> krnl.startRepository.state.value.tiles.any { it.key == key } },
+            initialWidgetMaker = initialWidgetMaker
         )
         statusBarScrim = View(this).apply { setBackgroundColor(metro.bg) }
         root.addView(chatView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -142,6 +159,9 @@ class AiChatActivity : Activity() {
         unsubs += hub.state.observe { st ->
             chatView.update(st, metro)
         }
+        unsubs += CustomWidgetStore.get(this).widgets.observe {
+            chatView.refreshWidgetCards()
+        }
     }
 
     private fun applyTaskDescription() {
@@ -176,6 +196,9 @@ class AiChatActivity : Activity() {
         val agent = resolveInitialAgent(intent)
         hub.lastAgent = agent
         chatView.switchToAgent(agent)
+        if (intent.getBooleanExtra(EXTRA_WIDGET_MAKER, false)) {
+            chatView.setWidgetMakerMode(true)
+        }
         if (resumed) hub.chatVisible = agent
         hub.status()
     }
@@ -269,12 +292,15 @@ class AiChatActivity : Activity() {
     }
 
     companion object {
-        fun launch(context: Context, agent: String? = null, threadId: String? = null) {
+        const val EXTRA_WIDGET_MAKER = "widget_maker"
+
+        fun launch(context: Context, agent: String? = null, threadId: String? = null, widgetMaker: Boolean = false) {
             val intent = Intent(context, AiChatActivity::class.java)
                 .setAction(AiHub.ACTION_CHAT)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             if (!agent.isNullOrBlank()) intent.putExtra(AiHub.EXTRA_AGENT, agent)
             if (!threadId.isNullOrBlank()) intent.putExtra(AiHub.EXTRA_THREAD, threadId)
+            if (widgetMaker) intent.putExtra(EXTRA_WIDGET_MAKER, true)
             context.startActivity(intent)
         }
     }

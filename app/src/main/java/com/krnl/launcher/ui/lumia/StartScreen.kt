@@ -23,6 +23,7 @@ import android.widget.OverScroller
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.repository.TileIcon
 import com.krnl.launcher.data.repository.WidgetData
+import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.LiveFace
 import com.krnl.launcher.domain.LiveTiles
 import com.krnl.launcher.domain.PlacedTile
@@ -118,6 +119,8 @@ class StartView(
     private var bottomInsetPx: Int = 0
     private var widgetData: WidgetData = WidgetData()
     private var latestNote: WriteNote? = null
+    private var customWidgets: Map<String, CustomWidgetSpec> = emptyMap()
+    private var hasCustomClock: Boolean = false
     private var noteCount: Int = 0
     private var resumed: Boolean = false
     private var hasClockTile: Boolean = false
@@ -234,7 +237,7 @@ class StartView(
 
     private val clockTick = object : Runnable {
         override fun run() {
-            if (!resumed || !hasClockTile || !isAttachedToWindow) return
+            if (!resumed || (!hasClockTile && !hasCustomClock) || !isAttachedToWindow) return
             today = LocalDate.now()
             invalidate()
             val now = System.currentTimeMillis()
@@ -314,7 +317,7 @@ class StartView(
         resumed = active
         today = LocalDate.now()
         mainHandler.removeCallbacks(clockTick)
-        if (active && hasClockTile && isAttachedToWindow) {
+        if (active && (hasClockTile || hasCustomClock) && isAttachedToWindow) {
             mainHandler.post(clockTick)
         }
         updateMusicWaveSchedule()
@@ -330,6 +333,16 @@ class StartView(
         latestNote = note
         noteCount = count
         updateMusicWaveSchedule()
+        invalidate()
+    }
+
+    fun setCustomWidgets(list: List<CustomWidgetSpec>) {
+        customWidgets = list.associateBy { it.tileKey }
+        hasCustomClock = tiles.any { customWidgets[it.first.key]?.needsClockTick() == true }
+        mainHandler.removeCallbacks(clockTick)
+        if (resumed && (hasClockTile || hasCustomClock) && isAttachedToWindow) {
+            mainHandler.post(clockTick)
+        }
         invalidate()
     }
 
@@ -372,6 +385,7 @@ class StartView(
         grid = StartLayout.place(nextTiles.map { it.first }, cols)
         clockTileKey = nextTiles.firstOrNull { it.second != null && LiveTiles.faceFor(it.second!!.packageName) == LiveFace.CLOCK }?.first?.key
         hasClockTile = clockTileKey != null
+        hasCustomClock = nextTiles.any { customWidgets[it.first.key]?.needsClockTick() == true }
         hasMusicTile = nextTiles.any { it.first.key == WidgetKind.MUSIC.key }
         if (detoxLastActive == null && nextTiles.any { it.first.key == WidgetKind.DETOX.key }) syncDetoxAnim(animate = false)
         hasRemindersTile = nextTiles.any { it.first.key == WidgetKind.REMINDERS.key }
@@ -410,7 +424,7 @@ class StartView(
         syncLayoutPositions(animate = prevGrid.placed.isNotEmpty() && width > 0)
 
         mainHandler.removeCallbacks(clockTick)
-        if (resumed && hasClockTile && isAttachedToWindow) mainHandler.post(clockTick)
+        if (resumed && (hasClockTile || hasCustomClock) && isAttachedToWindow) mainHandler.post(clockTick)
         updateMusicWaveSchedule()
         failedIcons.clear()
         invalidate()
@@ -879,6 +893,10 @@ class StartView(
                     stamp = stamp * 31L + (detoxBlendAnim.value * 255f).toInt()
                 }
             }
+        } else if (app == null) {
+            val cw = customWidgets[tile.key]
+            stamp = stamp * 31L + (cw?.hashCode() ?: 0)
+            stamp = stamp * 31L + if (cw != null && cw.needsClockTick()) wallNowMs / 1000L else wallNowMs / 60_000L
         }
 
         if (cached != null && cached.stamp == stamp && !cached.bmp.isRecycled && cached.bmp.width == bw && cached.bmp.height == bh) {
@@ -947,8 +965,14 @@ class StartView(
         wallNowMs: Long
     ) {
         if (app == null) {
-            val kind = widgetKind ?: return
-            drawer.drawWidgetTile(context, canvas, kind, tile.size, w, h, metro, widgetData, latestNote, noteCount, torchAnim.value, musicWavePhase, detoxBlendAnim.value)
+            val kind = widgetKind
+            if (kind != null) {
+                drawer.drawWidgetTile(context, canvas, kind, tile.size, w, h, metro, widgetData, latestNote, noteCount, torchAnim.value, musicWavePhase, detoxBlendAnim.value)
+                if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
+                return
+            }
+            val custom = customWidgets[tile.key] ?: return
+            CustomWidgetRenderer.draw(context, canvas, custom, w, h, metro, fonts, wallNowMs)
             if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
             return
         }

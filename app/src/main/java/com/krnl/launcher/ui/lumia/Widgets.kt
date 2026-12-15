@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.krnl.launcher.data.repository.WidgetData
 import com.krnl.launcher.detox.DetoxHub
+import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.DetoxLogic
 import com.krnl.launcher.domain.DetoxState
 import com.krnl.launcher.domain.ReminderLogic
@@ -1106,24 +1107,47 @@ class WidgetPickerView(
     private var pinned: Set<String>,
     private val topInsetPx: Int,
     private val bottomInsetPx: Int,
-    private val onPick: (WidgetKind) -> Unit
+    private var customWidgets: List<CustomWidgetSpec> = emptyList(),
+    private val onPick: (WidgetKind) -> Unit,
+    private val onPickCustom: (CustomWidgetSpec) -> Unit = {},
+    private val onDeleteCustom: (CustomWidgetSpec) -> Unit = {},
+    private val onMakeWithAi: () -> Unit = {}
 ) : FrameLayout(context) {
 
     private val subViews = HashMap<WidgetKind, TextView>()
-    private val rowsContainer: LinearLayout
+    private val customSubViews = HashMap<String, TextView>()
+    private val scroll = ScrollView(context).apply {
+        isVerticalScrollBarEnabled = false
+        overScrollMode = OVER_SCROLL_NEVER
+    }
 
     init {
         setBackgroundColor(metro.bg)
         isClickable = true
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        render()
+    }
+
+    fun updateData(nextPinned: Set<String>, nextCustom: List<CustomWidgetSpec>) {
+        val customChanged = nextCustom != customWidgets
+        pinned = nextPinned
+        customWidgets = nextCustom
+        if (customChanged) {
+            render()
+        } else {
+            updatePinned(nextPinned)
+        }
+    }
+
+    private fun render() {
+        scroll.removeAllViews()
+        subViews.clear()
+        customSubViews.clear()
         val screenW = resources.displayMetrics.widthPixels
         val side = (screenW * 0.05f).toInt()
         val tile = (screenW * 0.2f).toInt()
 
-        val scroll = ScrollView(context).apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = OVER_SCROLL_NEVER
-        }
-        rowsContainer = LinearLayout(context).apply {
+        val rowsContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, bottomInsetPx + side * 2)
         }
@@ -1143,6 +1167,101 @@ class WidgetPickerView(
             translationX = -fonts.dp(2f)
             setPadding(0, fonts.dpi(2f), 0, side)
             includeFontPadding = false
+        })
+
+        rowsContainer.addView(TextView(context).apply {
+            text = "AI WIDGETS"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(metro.subtle)
+            setPadding(0, 0, 0, fonts.dpi(4f))
+        })
+
+        val makeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, fonts.dpi(8f), 0, fonts.dpi(10f))
+            isClickable = true
+            attachTilt()
+            setOnClickListener { onMakeWithAi() }
+        }
+        val makeSq = FrameLayout(context).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(metro.accent)
+                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.75f)
+            }
+        }
+        val plusSz = (tile * 0.42f).toInt()
+        makeSq.addView(GlyphView(context, Glyph.ADD, Color.WHITE, 0.09f), LayoutParams(plusSz, plusSz, Gravity.CENTER))
+        makeRow.addView(makeSq, LinearLayout.LayoutParams(tile, tile))
+        val makeCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, 0, 0, 0)
+        }
+        makeCol.addView(TextView(context).apply {
+            text = "make with ai"
+            typeface = fonts.semilight
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(metro.accent)
+            includeFontPadding = false
+        })
+        makeCol.addView(TextView(context).apply {
+            text = "describe any widget and design, ai builds it for start"
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(metro.subtle)
+            includeFontPadding = false
+        })
+        makeRow.addView(makeCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        rowsContainer.addView(makeRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        for (spec in customWidgets) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, fonts.dpi(8f), 0, fonts.dpi(8f))
+                isClickable = true
+                isLongClickable = true
+                attachTilt()
+                setOnClickListener { onPickCustom(spec) }
+                setOnLongClickListener {
+                    onDeleteCustom(spec)
+                    true
+                }
+            }
+            val preview = CustomWidgetPreviewView(context, fonts, metro, spec)
+            row.addView(preview, LinearLayout.LayoutParams(tile, tile))
+
+            val col = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(side, 0, 0, 0)
+            }
+            col.addView(TextView(context).apply {
+                text = spec.title
+                typeface = fonts.semilight
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setTextColor(metro.fg)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+            })
+            val sub = TextView(context).apply {
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                includeFontPadding = false
+            }
+            customSubViews[spec.tileKey] = sub
+            col.addView(sub)
+            row.addView(col, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            rowsContainer.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+
+        rowsContainer.addView(TextView(context).apply {
+            text = "BUILT-IN"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(metro.subtle)
+            setPadding(0, fonts.dpi(18f), 0, fonts.dpi(4f))
         })
 
         for (kind in WidgetKind.offered) {
@@ -1190,12 +1309,18 @@ class WidgetPickerView(
         }
 
         scroll.addView(rowsContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         updatePinned(pinned)
     }
 
     fun updatePinned(next: Set<String>) {
         pinned = next
+        for (spec in customWidgets) {
+            val on = spec.tileKey in pinned
+            customSubViews[spec.tileKey]?.apply {
+                text = if (on) "on start · tap to remove · hold to delete" else "${spec.size.name.lowercase()} · tap to add · hold to delete"
+                setTextColor(if (on) metro.accent else metro.subtle)
+            }
+        }
         for (kind in WidgetKind.offered) {
             val on = kind.key in pinned
             subViews[kind]?.apply {

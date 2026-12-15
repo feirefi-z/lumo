@@ -29,6 +29,9 @@ import com.krnl.launcher.ai.AiState
 import com.krnl.launcher.ai.ChatLine
 import com.krnl.launcher.ai.ChatThread
 import com.krnl.launcher.ai.ModelOption
+import com.krnl.launcher.data.repository.CustomWidgetStore
+import com.krnl.launcher.domain.CustomWidgetSpec
+import com.krnl.launcher.domain.TileSize
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -329,11 +332,15 @@ class ChatView(
     private val onSetup: () -> Unit,
     private val onAgent: (String) -> Unit,
     private val onToast: (String) -> Unit = {},
-    private val onSettings: (() -> Unit)? = null
+    private val onSettings: (() -> Unit)? = null,
+    private val onPinWidget: ((CustomWidgetSpec) -> Boolean)? = null,
+    private val isWidgetPinned: ((String) -> Boolean)? = null,
+    initialWidgetMaker: Boolean = false
 ) : FrameLayout(context) {
 
     private var st: AiState = hub.state.value
     private var imeBottomPx = 0
+    private var widgetMaker = initialWidgetMaker
     private val rendered = ArrayList<ChatLine>()
     private val lineViews = ArrayList<View>()
     private var renderedThreadId: String? = null
@@ -349,6 +356,14 @@ class ChatView(
     }
     private val modelTag = TextView(context)
     private val modelValue = TextView(context)
+    private val modeRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val modeTag = TextView(context)
+    private val modeChatBtn = TextView(context)
+    private val modeSep = TextView(context)
+    private val modeWidgetBtn = TextView(context)
     private val scroll = ScrollView(context).apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_NEVER
@@ -386,6 +401,34 @@ class ChatView(
     }
 
     val currentAgent: String get() = agent
+
+    fun setWidgetMakerMode(enabled: Boolean) {
+        if (widgetMaker == enabled) return
+        widgetMaker = enabled
+        updateModeUi()
+        renderEmpty(st.agent(agent))
+    }
+
+    fun refreshWidgetCards() {
+        for (i in rendered.indices) {
+            if (rendered[i].role == 'w') {
+                val nextView = createLineView(rendered[i])
+                messages.removeViewAt(i)
+                messages.addView(nextView, i, lineParams(rendered[i]))
+                lineViews[i] = nextView
+            }
+        }
+    }
+
+    private fun updateModeUi() {
+        modeTag.setTextColor(metro.subtle)
+        modeSep.setTextColor(metro.subtle)
+        modeChatBtn.setTextColor(if (!widgetMaker) metro.accent else metro.subtle)
+        modeChatBtn.typeface = if (!widgetMaker) fonts.semibold else fonts.regular
+        modeWidgetBtn.setTextColor(if (widgetMaker) metro.accent else metro.subtle)
+        modeWidgetBtn.typeface = if (widgetMaker) fonts.semibold else fonts.regular
+        field.hint = if (widgetMaker) "describe any widget you want" else "ask anything"
+    }
 
     fun switchToAgent(nextAgent: String) {
         if (agent == nextAgent) {
@@ -510,7 +553,7 @@ class ChatView(
             includeFontPadding = false
         }
         modelRow.apply {
-            setPadding(0, 0, fonts.dpi(12f), fonts.dpi(10f))
+            setPadding(0, 0, fonts.dpi(12f), fonts.dpi(4f))
             isClickable = true
             attachTilt()
             setOnClickListener {
@@ -521,6 +564,43 @@ class ChatView(
             addView(modelValue)
         }
         column.addView(modelRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+
+        modeTag.apply {
+            text = "mode  "
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            includeFontPadding = false
+        }
+        modeChatBtn.apply {
+            text = "chat"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            includeFontPadding = false
+            setPadding(0, fonts.dpi(4f), fonts.dpi(4f), fonts.dpi(4f))
+            isClickable = true
+            setOnClickListener { setWidgetMakerMode(false) }
+        }
+        modeSep.apply {
+            text = "  ·  "
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            includeFontPadding = false
+        }
+        modeWidgetBtn.apply {
+            text = "widget maker"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            includeFontPadding = false
+            setPadding(fonts.dpi(4f), fonts.dpi(4f), fonts.dpi(8f), fonts.dpi(4f))
+            isClickable = true
+            setOnClickListener { setWidgetMakerMode(true) }
+        }
+        modeRow.apply {
+            setPadding(0, 0, 0, fonts.dpi(8f))
+            addView(modeTag)
+            addView(modeChatBtn)
+            addView(modeSep)
+            addView(modeWidgetBtn)
+        }
+        column.addView(modeRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
 
         messages.setPadding(0, fonts.dpi(6f), 0, side)
         statusRow.setPadding(0, fonts.dpi(8f), 0, fonts.dpi(12f))
@@ -603,6 +683,7 @@ class ChatView(
         newBtn.setTextColor(metro.accent)
         modelTag.setTextColor(metro.subtle)
         modelValue.setTextColor(metro.accent)
+        updateModeUi()
         bar.setBackgroundColor(metro.chrome)
         field.setTextColor(metro.fg)
         field.setHintTextColor(metro.subtle)
@@ -666,6 +747,7 @@ class ChatView(
         val running = thread != null && thread.id in st.running
         modelValue.text = st.modelLabel(agent)
         modelRow.visibility = if (ready) View.VISIBLE else View.GONE
+        modeRow.visibility = if (ready) View.VISIBLE else View.GONE
 
         val totalThreads = st.threads.size
         historyBtn.text = if (totalThreads > 0) "history ($totalThreads)" else "history"
@@ -688,11 +770,20 @@ class ChatView(
         for (i in lines.indices) {
             if (i < rendered.size) {
                 if (rendered[i] != lines[i]) {
-                    val v = lineViews[i]
-                    if (rendered[i].role != lines[i].role) {
-                        v.layoutParams = lineParams(lines[i])
+                    val prevRole = rendered[i].role
+                    val nextRole = lines[i].role
+                    if (prevRole == 'w' || nextRole == 'w') {
+                        val nextView = createLineView(lines[i])
+                        messages.removeViewAt(i)
+                        messages.addView(nextView, i, lineParams(lines[i]))
+                        lineViews[i] = nextView
+                    } else {
+                        val v = lineViews[i]
+                        if (prevRole != nextRole) {
+                            v.layoutParams = lineParams(lines[i])
+                        }
+                        bindLineView(v, lines[i])
                     }
-                    bindLineView(v, lines[i])
                     rendered[i] = lines[i]
                     changed = true
                 }
@@ -742,7 +833,11 @@ class ChatView(
         emptyBox.removeAllViews()
         val ready = info?.ready == true
         emptyBox.addView(TextView(context).apply {
-            text = if (ready) "ask ${info?.name} to do something" else "${info?.name ?: agent} isn't set up yet"
+            text = when {
+                !ready -> "${info?.name ?: agent} isn't set up yet"
+                widgetMaker -> "describe any widget to build it"
+                else -> "ask ${info?.name} to do something"
+            }
             typeface = fonts.semilight
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             setTextColor(metro.subtle)
@@ -767,11 +862,19 @@ class ChatView(
             setTextColor(metro.subtle)
             setPadding(0, fonts.dpi(18f), 0, fonts.dpi(6f))
         })
-        val starters = listOf(
-            "what's the weather today?",
-            "open whatsapp and check my latest message",
-            "summarize what's on my screen"
-        )
+        val starters = if (widgetMaker) {
+            listOf(
+                "minimal dark exam countdown to march 1",
+                "water tracker with neon progress ring, goal 8 glasses",
+                "retro terminal digital clock with live battery bar"
+            )
+        } else {
+            listOf(
+                "what's the weather today?",
+                "open whatsapp and check my latest message",
+                "summarize what's on my screen"
+            )
+        }
         for (s in starters) {
             emptyBox.addView(TextView(context).apply {
                 text = s
@@ -810,9 +913,85 @@ class ChatView(
     }
 
     private fun createLineView(l: ChatLine): View {
+        if (l.role == 'w') return createWidgetCard(l.text)
         val tv = TextView(context)
         bindLineView(tv, l)
         return tv
+    }
+
+    private fun createWidgetCard(widgetId: String): View {
+        val store = CustomWidgetStore.get(context)
+        val spec = store.get(widgetId) ?: return TextView(context).apply {
+            text = "widget removed ($widgetId)"
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.subtle)
+        }
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, fonts.dpi(8f), 0, fonts.dpi(10f))
+        }
+        val previewW = when (spec.size) {
+            TileSize.SMALL -> fonts.dpi(96f)
+            TileSize.WIDE -> fonts.dpi(264f)
+            TileSize.MEDIUM -> fonts.dpi(148f)
+        }
+        val previewH = when (spec.size) {
+            TileSize.SMALL -> fonts.dpi(96f)
+            TileSize.WIDE -> fonts.dpi(132f)
+            TileSize.MEDIUM -> fonts.dpi(148f)
+        }
+        val preview = CustomWidgetPreviewView(context, fonts, metro, spec).apply {
+            isClickable = true
+            attachTilt()
+            setOnClickListener {
+                val updated = store.applyTap(spec.id)
+                if (updated != null) update(updated, metro)
+            }
+        }
+        card.addView(preview, LinearLayout.LayoutParams(previewW, previewH))
+
+        val meta = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, fonts.dpi(8f), 0, 0)
+        }
+        meta.addView(TextView(context).apply {
+            text = "${spec.title}  ·  ${spec.size.name.lowercase()}"
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.subtle)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+        if (onPinWidget != null) {
+            val pinned = isWidgetPinned?.invoke(spec.tileKey) == true
+            val pinBtn = TextView(context).apply {
+                text = if (pinned) "on start ✓" else "add to start"
+                typeface = fonts.semibold
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(if (pinned) metro.subtle else Color.WHITE)
+                setBackgroundColor(if (pinned) metro.chrome else metro.accent)
+                setPadding(fonts.dpi(14f), fonts.dpi(7f), fonts.dpi(14f), fonts.dpi(7f))
+                isClickable = true
+                attachTilt()
+            }
+            pinBtn.setOnClickListener {
+                val added = onPinWidget.invoke(spec)
+                if (added) {
+                    pinBtn.text = "on start ✓"
+                    pinBtn.setTextColor(metro.subtle)
+                    pinBtn.setBackgroundColor(metro.chrome)
+                    onToast("added ${spec.title} to start")
+                }
+            }
+            meta.addView(pinBtn, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = fonts.dpi(10f)
+            })
+        }
+        card.addView(meta, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        return card
     }
 
     private fun bindLineView(v: View, l: ChatLine) {
@@ -1231,7 +1410,7 @@ class ChatView(
             return
         }
         field.setText("")
-        hub.send(agent, text)
+        hub.send(agent, text, widgetMaker = widgetMaker)
     }
 
     private fun scrollToEnd() {

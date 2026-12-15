@@ -32,7 +32,9 @@ import com.krnl.launcher.ai.AiChatActivity
 import com.krnl.launcher.ai.AiHub
 import com.krnl.launcher.ai.Termux
 import com.krnl.launcher.data.model.AppEntry
+import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.detox.DetoxHub
+import com.krnl.launcher.domain.CustomWidgetKeys
 import com.krnl.launcher.domain.DetoxLogic
 import com.krnl.launcher.data.repository.ReminderRepository
 import com.krnl.launcher.data.repository.WidgetData
@@ -188,7 +190,7 @@ class MainActivity : Activity() {
                         WidgetKind.REMINDERS -> openReminders(editor = false)
                         WidgetKind.ASSISTANT -> if (hub.state.value.anyReady) openChat(hub.lastAgent) else openAiSetup()
                         WidgetKind.DETOX -> openDetox()
-                        null -> Unit
+                        null -> if (CustomWidgetKeys.isCustom(tile.key)) handleCustomWidgetTap(tile.key)
                         else -> ctrl.widgetTap(kind)
                     }
                 } else {
@@ -381,6 +383,12 @@ class MainActivity : Activity() {
             detoxOverlay?.update(st, metro, allApps(), WidgetKind.DETOX.key in uiState.pinned)
             if (WidgetKind.DETOX in lastWidgetKinds) startView.notifyDetoxChanged()
             settingsOverlay?.update(uiState.prefs, metro, pickingAccent)
+        }
+        val customStore = CustomWidgetStore.get(this)
+        hub.pinWidgetHandler = { spec -> ctrl.pinCustomWidget(spec) }
+        unsubs += customStore.widgets.observe { list ->
+            startView.setCustomWidgets(list)
+            widgetsOverlay?.updateData(uiState.pinned, list)
         }
         when (intent?.action) {
             ReminderRepository.ACTION_OPEN -> mainHandler.post { openReminders(editor = false) }
@@ -630,6 +638,13 @@ class MainActivity : Activity() {
                 setEditKeyState(null)
                 ctrl.unpin(key)
             })
+            CustomWidgetKeys.idOf(key)?.let { cid ->
+                add("delete widget" to {
+                    setEditKeyState(null)
+                    ctrl.deleteCustomWidget(cid)
+                    showToast("widget deleted")
+                })
+            }
         }
         val wrap = FrameLayout(this).apply {
             setBackgroundColor(SCRIM_40)
@@ -652,18 +667,77 @@ class MainActivity : Activity() {
         syncPagerScrollEnabled()
     }
 
+    private fun handleCustomWidgetTap(key: String) {
+        val store = CustomWidgetStore.get(this)
+        val spec = store.getByKey(key) ?: return
+        val act = spec.onTap.trim()
+        if (act.isEmpty()) return
+        if (store.applyTap(spec.id) != null) return
+        when {
+            act.startsWith("open:", ignoreCase = true) -> {
+                val query = act.substringAfter(':').trim()
+                val match = allApps().firstOrNull {
+                    it.packageName.equals(query, ignoreCase = true) ||
+                        it.label.equals(query, ignoreCase = true) ||
+                        it.label.contains(query, ignoreCase = true)
+                }
+                if (match != null) ctrl.launch(match) else showToast("app not found")
+            }
+            act.startsWith("url:", ignoreCase = true) -> {
+                val uri = act.substringAfter(':').trim()
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure { showToast("can't open link") }
+            }
+            act.startsWith("prompt:", ignoreCase = true) -> {
+                val prompt = act.substringAfter(':').trim()
+                if (hub.state.value.anyReady && prompt.isNotEmpty()) {
+                    AiChatActivity.launch(this, hub.lastAgent)
+                    hub.send(hub.lastAgent, prompt)
+                } else {
+                    openAiSetup()
+                }
+            }
+        }
+    }
+
     private fun openWidgets() {
         if (widgetsOpen) return
         widgetsOpen = true
         syncPagerScrollEnabled()
-        val view = WidgetPickerView(this, fonts, metro, uiState.pinned, topInsetPx, systemBottomPx) { kind ->
-            val added = ctrl.toggleWidget(kind)
-            if (added) {
-                closeWidgets()
-                startView.revealBottom()
-                if (pager.currentPage != 0) pager.setPage(0, animate = true)
+        val customStore = CustomWidgetStore.get(this)
+        val view = WidgetPickerView(
+            this, fonts, metro, uiState.pinned, topInsetPx, systemBottomPx,
+            customWidgets = customStore.list(),
+            onPick = { kind ->
+                val added = ctrl.toggleWidget(kind)
+                if (added) {
+                    closeWidgets()
+                    startView.revealBottom()
+                    if (pager.currentPage != 0) pager.setPage(0, animate = true)
+                }
+            },
+            onPickCustom = { spec ->
+                val added = ctrl.toggleCustomWidget(spec)
+                if (added) {
+                    closeWidgets()
+                    startView.revealBottom()
+                    if (pager.currentPage != 0) pager.setPage(0, animate = true)
+                }
+            },
+            onDeleteCustom = { spec ->
+                ctrl.deleteCustomWidget(spec.id)
+                showToast("deleted ${spec.title}")
+            },
+            onMakeWithAi = {
+                closeWidgets(immediate = true)
+                if (hub.state.value.anyReady) {
+                    AiChatActivity.launch(this, hub.lastAgent, widgetMaker = true)
+                } else {
+                    openAiSetup()
+                }
             }
-        }.apply {
+        ).apply {
             alpha = 0f
             translationY = resources.displayMetrics.heightPixels / 6f
         }
@@ -1476,6 +1550,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        hub.pinWidgetHandler = null
         for (u in unsubs) u()
         unsubs.clear()
         updater.close()

@@ -14,6 +14,10 @@ import android.os.Build
 import android.provider.Settings
 import com.krnl.launcher.AppEntryPoints
 import com.krnl.launcher.R
+import com.krnl.launcher.data.repository.CustomWidgetStore
+import com.krnl.launcher.domain.CustomWidgetCodec
+import com.krnl.launcher.domain.CustomWidgetKeys
+import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.util.StateHolder
 import org.json.JSONArray
 import org.json.JSONObject
@@ -244,6 +248,7 @@ class AiHub private constructor(private val app: Context) {
 
     @Volatile var accentColor: Int = 0xFF1BA1E2.toInt()
     @Volatile var chatVisible: String? = null
+    @Volatile var pinWidgetHandler: ((CustomWidgetSpec) -> Boolean)? = null
 
     val askBeforeRisky: Boolean get() = prefs.getBoolean(K_ASK, true)
 
@@ -535,7 +540,7 @@ class AiHub private constructor(private val app: Context) {
         state.update { it.copy(activeThreads = it.activeThreads - agent) }
     }
 
-    fun send(agent: String, text: String) {
+    fun send(agent: String, text: String, widgetMaker: Boolean = false) {
         val msg = text.trim()
         if (msg.isEmpty()) return
         val existing = state.value.activeThread(agent)
@@ -588,8 +593,20 @@ class AiHub private constructor(private val app: Context) {
         val run = ++runSeq
         runIds[threadId] = run
         val port = bridge.ensureStarted()
+        val payload = if (widgetMaker) {
+            val existingWidgets = CustomWidgetStore.get(app).list().take(12).joinToString(", ") { "${it.id} (${it.title})" }
+            buildString {
+                append(WIDGET_MAKER_PROMPT)
+                if (existingWidgets.isNotEmpty()) {
+                    append("\nExisting user widgets: ").append(existingWidgets)
+                }
+                append("\n\nUser request:\n").append(msg)
+            }
+        } else {
+            msg
+        }
         val launchRun = {
-            val started = Termux.script(app, "lumo-run", listOf(agent, threadId, session, model, port.toString()), stdin = msg) { r ->
+            val started = Termux.script(app, "lumo-run", listOf(agent, threadId, session, model, port.toString()), stdin = payload) { r ->
                 mainHandler.postDelayed({
                     if (threadId in state.value.running && runIds[threadId] == run) {
                         val why = r.error ?: r.stderr.lines().filter { it.isNotBlank() }.takeLast(2).joinToString(" ").ifBlank { "the agent stopped without answering" }
@@ -686,7 +703,56 @@ class AiHub private constructor(private val app: Context) {
         if (chatVisible != thread.agent && chatVisible != thread.id) notifyDone(thread)
     }
 
+    private fun handleWidgetCommand(cmd: String, args: List<String>, who: String): Pair<Boolean, String>? {
+        val store = CustomWidgetStore.get(app)
+        return when (cmd) {
+            "widget-save" -> {
+                val raw = args.joinToString(" ").trim()
+                val parsed = CustomWidgetCodec.parseSingle(raw)
+                    ?: return false to "invalid widget JSON: need at least title/id and layers array"
+                val saved = store.save(parsed)
+                val agent = AGENTS.firstOrNull { it.second == displayName(who) || it.first.equals(who, ignoreCase = true) }?.first
+                mainHandler.post {
+                    val s = state.value
+                    val tid = if (agent != null) {
+                        s.threads.firstOrNull { it.agent == agent && it.id in s.running }?.id
+                    } else {
+                        s.running.firstOrNull()
+                    }
+                    if (tid != null) {
+                        openDelta.remove(tid)
+                        appendLine(tid, ChatLine('w', saved.id))
+                        saveThreads()
+                    }
+                }
+                true to "saved widget id=${saved.id} title=\"${saved.title}\" size=${saved.size.name.lowercase()} layers=${saved.layers.size}"
+            }
+            "widget-list" -> {
+                val list = store.list()
+                if (list.isEmpty()) true to "no custom widgets saved yet"
+                else true to list.joinToString("\n") { "${it.id} | ${it.title} | ${it.size.name.lowercase()} | layers=${it.layers.size}" }
+            }
+            "widget-delete" -> {
+                val id = CustomWidgetKeys.sanitizeId(args.firstOrNull().orEmpty())
+                if (store.delete(id)) true to "deleted widget $id" else false to "widget $id not found"
+            }
+            "widget-pin" -> {
+                val id = CustomWidgetKeys.sanitizeId(args.firstOrNull().orEmpty())
+                val spec = store.get(id) ?: return false to "widget $id not found"
+                val handler = pinWidgetHandler
+                if (handler == null) {
+                    true to "widget $id is saved; open Lumo launcher -> widgets to add it to Start"
+                } else {
+                    mainHandler.post { handler(spec) }
+                    true to "pinned widget $id to Start"
+                }
+            }
+            else -> null
+        }
+    }
+
     private fun executeCommandSync(cmd: String, args: List<String>, who: String): Pair<Boolean, String> = synchronized(controlLock) {
+        handleWidgetCommand(cmd, args, who)?.let { return@synchronized it }
         val service = PhoneControlService.instance
         if (cmd == "shot") {
             if (service != null) onAction(displayName(who), "taking a screenshot")
@@ -703,6 +769,10 @@ class AiHub private constructor(private val app: Context) {
 
     internal fun onCommand(id: String, cmd: String, args: List<String>, who: String) {
         control.execute {
+            handleWidgetCommand(cmd, args, who)?.let { (ok, text) ->
+                reply(id, ok, text)
+                return@execute
+            }
             val service = PhoneControlService.instance
             if (cmd == "shot") {
                 if (service != null) onAction(displayName(who), "taking a screenshot")
@@ -792,7 +862,7 @@ class AiHub private constructor(private val app: Context) {
     private fun setupScript(): String {
         val sb = StringBuilder(32_000)
         sb.append("set -e\numask 077\n")
-        sb.append("L=\"\$HOME/.lumo\"\nmkdir -p \"\$L/bin\" \"\$L/inbox\" \"\$L/run\" \"\$L/shots\" \"\$HOME/lumo\"\n")
+        sb.append("L=\"\$HOME/.lumo\"\nmkdir -p \"\$L/bin\" \"\$L/inbox\" \"\$L/run\" \"\$L/shots\" \"\$HOME/lumo/.agents/skills/lumo-widget\" \"\$HOME/lumo/.claude/skills/lumo-widget\"\n")
         fun file(dest: String, asset: String) {
             val body = app.assets.open("termux/$asset").bufferedReader().use { it.readText() }
             sb.append("cat > \"").append(dest).append("\" <<'__LUMO_EOF__'\n").append(body)
@@ -810,6 +880,8 @@ class AiHub private constructor(private val app: Context) {
         file("\$L/claude.jq", "claude.jq")
         file("\$L/agy.jq", "agy.jq")
         file("\$HOME/lumo/PHONE.md", "PHONE.md")
+        file("\$HOME/lumo/.agents/skills/lumo-widget/SKILL.md", "lumo-widget.SKILL.md")
+        sb.append("ln -sf ../../.agents/skills/lumo-widget/SKILL.md \"\$HOME/lumo/.claude/skills/lumo-widget/SKILL.md\"\n")
         sb.append("chmod 700 \"\$L\"/bin/*\n")
         sb.append("printf '%s' '").append(token).append("' > \"\$L/token\"\n")
         sb.append("ln -sf PHONE.md \"\$HOME/lumo/AGENTS.md\"\nln -sf PHONE.md \"\$HOME/lumo/GEMINI.md\"\n")
@@ -832,6 +904,8 @@ class AiHub private constructor(private val app: Context) {
         const val EXTRA_THREAD = "thread"
         private const val OFF = "phone control is off. Tell the user to turn on Lumo phone control (Lumo settings, ai mode)."
         private val BIN_FILES = listOf("lumo", "lumo-put", "lumo-run", "lumo-stop", "lumo-install", "lumo-status", "lumo-login")
+        private const val WIDGET_MAKER_PROMPT = "[WIDGET MAKER MODE] Use the lumo-widget skill (.agents/skills/lumo-widget/SKILL.md) to design or update the requested widget and save it with lumo widget-save."
+
         private const val K_TOKEN = "token"
         private const val K_PUSHED = "pushed"
         private const val K_SESSION = "session_"
