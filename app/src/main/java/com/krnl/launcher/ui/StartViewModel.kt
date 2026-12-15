@@ -62,7 +62,7 @@ class StartController(private val krnl: KrnlApplication) {
             val pinned = HashSet<String>(prefs.tiles.size * 2)
             for (t in prefs.tiles) {
                 pinned.add(t.key)
-                if (WidgetKind.isWidget(t.key)) {
+                if (WidgetKind.isWidget(t.key) || CustomWidgetKeys.isCustom(t.key)) {
                     tiles.add(t to null)
                 } else {
                     byKey[t.key]?.let { tiles.add(t to it) }
