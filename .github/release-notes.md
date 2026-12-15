@@ -1,9 +1,9 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **3x–5x faster AI Mode:** replaced slow `am broadcast` + file-polling IPC with a local `127.0.0.1` HTTP bridge (~900ms → ~6ms per command + instant streaming replies).
-- **Multi-step action batching (`lumo do`) & `lumo tap-text`:** agents can now chain open, search, type, and enter in a single turn with tighter screen-settle timing.
-- **Auto-syncing Termux scripts:** existing AI Mode setups upgrade automatically on your next message.
+- **AI Widget Maker mode:** toggle `mode · widget maker` in AI Mode to describe any custom widget in any style (gradients, progress rings, charts, clocks, countdowns, interactive counters) and see a live interactive preview right in chat with a one-tap **add to start** button.
+- **`lumo-widget` skill:** auto-installed for both Antigravity and Claude Code so agents build and iterate on widgets in one shot with minimal token overhead.
+- **AI Widgets in Lumo launcher:** open **widgets** to browse live previews of your AI-made widgets, pin/unpin/resize/delete them, or tap **make with ai** to build a new one.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).
