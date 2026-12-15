@@ -95,6 +95,7 @@ class StartView(
 ) : View(context) {
 
     var onTap: ((StartTile, AppEntry?) -> Unit)? = null
+    var onCustomTap: ((StartTile, Float, Float, Float, Float) -> Unit)? = null
     var onMusicAction: ((MusicAction) -> Unit)? = null
     var onSwipeNotes: ((StartTile) -> Unit)? = null
     var onSwipeDetox: (() -> Unit)? = null
@@ -895,8 +896,13 @@ class StartView(
             }
         } else if (app == null) {
             val cw = customWidgets[tile.key]
-            stamp = stamp * 31L + (cw?.hashCode() ?: 0)
-            stamp = stamp * 31L + if (cw != null && cw.needsClockTick()) wallNowMs / 1000L else wallNowMs / 60_000L
+            stamp = stamp * 31L + (cw?.stamp() ?: 0L)
+            stamp = stamp * 31L + tile.size.ordinal
+            stamp = stamp * 31L + when (cw?.clockSeconds) {
+                1 -> wallNowMs / 1000L
+                60 -> wallNowMs / 60_000L
+                else -> 0L
+            }
         }
 
         if (cached != null && cached.stamp == stamp && !cached.bmp.isRecycled && cached.bmp.width == bw && cached.bmp.height == bh) {
@@ -972,7 +978,7 @@ class StartView(
                 return
             }
             val custom = customWidgets[tile.key] ?: return
-            CustomWidgetRenderer.draw(context, canvas, custom, w, h, metro, fonts, wallNowMs)
+            CustomWidgetRenderer.draw(context, canvas, custom, w, h, metro, fonts, wallNowMs, tile.size)
             if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
             return
         }
@@ -1297,6 +1303,13 @@ class StartView(
                             else -> PayTap.BALANCE
                         }
                     )
+                } else if (app == null && customWidgets.containsKey(tile.key) && onCustomTap != null) {
+                    val vis = visuals[tile.key]
+                    val tw = geo.span(tile.size.w)
+                    val th = geo.span(tile.size.h)
+                    val lx = if (vis != null) downX - vis.ax.value else tw / 2f
+                    val ly = if (vis != null) downY + scrollOffset - vis.ay.value else th / 2f
+                    onCustomTap?.invoke(tile, (lx / tw).coerceIn(0f, 1f), (ly / th).coerceIn(0f, 1f), tw, th)
                 } else {
                     onTap?.invoke(tile, app)
                 }

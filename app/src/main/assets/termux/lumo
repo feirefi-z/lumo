@@ -28,10 +28,10 @@ if [ -n "$LUMO_PORT" ] && [ "$LUMO_PORT" != "0" ]; then
     -H "X-Lumo-Who: ${LUMO_AGENT:-an agent}" \
     --data-binary @- 2>/dev/null)
   if [ "$code" = "200" ] || [ "$code" = "422" ]; then
-    if [ "$cmd" = "shot" ] && [ "$code" = "200" ]; then
+    if { [ "$cmd" = "shot" ] || [ "$cmd" = "widget-render" ]; } && [ "$code" = "200" ]; then
       shots="$HOME/.lumo/shots"
       mkdir -p "$shots"
-      shot_path="$shots/shot-$(date +%s)-$$.jpg"
+      shot_path="$shots/$cmd-$(date +%s)-$$.jpg"
       base64 -d < "$out_file" > "$shot_path" 2>/dev/null
       rm -f "$out_file"
       echo "$shot_path"

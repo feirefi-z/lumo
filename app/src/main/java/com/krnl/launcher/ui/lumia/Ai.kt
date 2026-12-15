@@ -29,7 +29,7 @@ import com.krnl.launcher.ai.AiState
 import com.krnl.launcher.ai.ChatLine
 import com.krnl.launcher.ai.ChatThread
 import com.krnl.launcher.ai.ModelOption
-import com.krnl.launcher.data.repository.CustomWidgetRefresher
+import com.krnl.launcher.data.repository.CustomWidgetHost
 import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.TileSize
@@ -347,6 +347,13 @@ class ChatView(
     private val rendered = ArrayList<ChatLine>()
     private val lineViews = ArrayList<View>()
     private var renderedThreadId: String? = null
+
+    private val widgetUi = object : CustomWidgetHost.Ui {
+        override fun toast(msg: String) = onToast(msg)
+        override fun prompt(text: String) {
+            if (st.anyReady) hub.send(agent, text) else onSetup()
+        }
+    }
 
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val topLabel = TextView(context)
@@ -953,14 +960,12 @@ class ChatView(
             isClickable = true
             attachTilt()
             setOnClickListener {
-                val updated = store.applyTap(spec.id)
-                if (updated != null) {
-                    update(updated, metro)
-                } else if (spec.dataUrl.isNotEmpty()) {
-                    CustomWidgetRefresher.refreshNow(store, spec.id) { ok ->
-                        if (ok) store.get(spec.id)?.let { update(it, metro) }
-                    }
-                }
+                val latest = store.get(spec.id) ?: return@setOnClickListener
+                val w = width.toFloat()
+                val h = height.toFloat()
+                val size = if (w > h * 1.5f) TileSize.WIDE else latest.size
+                val env = CustomWidgetRenderer.env(context, metro, w, h, size)
+                CustomWidgetHost.tap(context, store, latest.id, lastTouchX, lastTouchY, env, w, h, widgetUi)
             }
         }
         card.addView(preview, LinearLayout.LayoutParams(previewW, previewH))

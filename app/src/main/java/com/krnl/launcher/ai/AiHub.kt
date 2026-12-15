@@ -12,13 +12,27 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import com.krnl.launcher.ui.lumia.CORNER_DP
+import com.krnl.launcher.ui.lumia.CustomWidgetRenderer
+import com.krnl.launcher.ui.lumia.Metro
+import com.krnl.launcher.ui.lumia.MetroFonts
+import com.krnl.launcher.ui.lumia.bakeCorners
+import com.krnl.launcher.ui.lumia.metroFor
 import com.krnl.launcher.AppEntryPoints
+import com.krnl.launcher.KrnlApplication
 import com.krnl.launcher.R
+import com.krnl.launcher.data.repository.CustomWidgetHost
 import com.krnl.launcher.data.repository.CustomWidgetRefresher
 import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.domain.CustomWidgetCodec
 import com.krnl.launcher.domain.CustomWidgetKeys
+import com.krnl.launcher.domain.CustomWidgetRuntime
 import com.krnl.launcher.domain.CustomWidgetSpec
+import com.krnl.launcher.domain.TileSize
+import com.krnl.launcher.domain.WidgetEnv
+import com.krnl.launcher.domain.WidgetScript
 import com.krnl.launcher.util.StateHolder
 import org.json.JSONArray
 import org.json.JSONObject
@@ -712,11 +726,13 @@ class AiHub private constructor(private val app: Context) {
             "widget-save" -> {
                 val raw = args.joinToString(" ").trim()
                 val parsed = CustomWidgetCodec.parseSingle(raw)
-                    ?: return false to "invalid widget JSON: need at least title/id and layers array"
-                val saved = store.save(parsed)
-                if (saved.dataUrl.isNotEmpty() && saved.dataMap.isNotEmpty()) {
-                    CustomWidgetRefresher.refreshNow(store, saved.id)
+                    ?: return false to "invalid widget JSON: send one JSON object with id, title, size and layers"
+                val check = CustomWidgetRuntime.validate(parsed, widgetEnv(parsed.size))
+                if (check.errors.isNotEmpty()) {
+                    return false to "not saved, fix these:\n" + check.errors.joinToString("\n") { "- $it" }
                 }
+                val saved = store.save(parsed)
+                mainHandler.post { CustomWidgetHost.onSaved(app, store, saved) }
                 val agent = AGENTS.firstOrNull { it.second == displayName(who) || it.first.equals(who, ignoreCase = true) }?.first
                 mainHandler.post {
                     val s = state.value
@@ -731,7 +747,16 @@ class AiHub private constructor(private val app: Context) {
                         saveThreads()
                     }
                 }
-                true to "saved widget id=${saved.id} title=\"${saved.title}\" size=${saved.size.name.lowercase()} layers=${saved.layers.size}"
+                buildString {
+                    append("saved widget id=").append(saved.id).append(" size=").append(saved.size.name.lowercase())
+                        .append(" layers=").append(saved.layers.size)
+                    if (saved.fetch.isNotEmpty()) append(" fetch=").append(saved.fetch.joinToString(",") { it.name })
+                    if (check.warnings.isNotEmpty()) {
+                        append("\nwarnings:\n")
+                        append(check.warnings.joinToString("\n") { "- $it" })
+                    }
+                    append("\nlook at it with: lumo widget-render ").append(saved.id)
+                }.let { true to it }
             }
             "widget-get" -> {
                 val id = CustomWidgetKeys.sanitizeId(args.firstOrNull().orEmpty())
@@ -740,8 +765,47 @@ class AiHub private constructor(private val app: Context) {
             }
             "widget-list" -> {
                 val list = store.list()
-                if (list.isEmpty()) true to "no custom widgets saved yet"
-                else true to list.joinToString("\n") { "${it.id} | ${it.title} | ${it.size.name.lowercase()} | layers=${it.layers.size}" }
+                if (list.isEmpty()) {
+                    true to "no custom widgets saved yet"
+                } else {
+                    true to list.joinToString("\n") { w ->
+                        "${w.id} | ${w.title} | ${w.size.name.lowercase()} | layers=${w.layers.size}" + (if (w.error.isNotEmpty()) " | error: ${w.error}" else "")
+                    }
+                }
+            }
+            "widget-render" -> {
+                val id = CustomWidgetKeys.sanitizeId(args.firstOrNull().orEmpty())
+                val spec = store.get(id) ?: return false to "widget $id not found"
+                val size = args.getOrNull(1)?.let { sizeArg(it) } ?: spec.size
+                val latch = java.util.concurrent.CountDownLatch(1)
+                var image: String? = null
+                mainHandler.post {
+                    image = runCatching { renderWidget(store.get(id) ?: spec, size) }.getOrNull()
+                    latch.countDown()
+                }
+                latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                image?.let { true to it } ?: (false to "could not render widget $id")
+            }
+            "widget-tap" -> {
+                val id = CustomWidgetKeys.sanitizeId(args.firstOrNull().orEmpty())
+                val spec = store.get(id) ?: return false to "widget $id not found"
+                val nx = args.getOrNull(1)?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 0.5f
+                val ny = args.getOrNull(2)?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 0.5f
+                val size = args.getOrNull(3)?.let { sizeArg(it) } ?: spec.size
+                val (w, h) = renderDims(size)
+                val env = widgetEnv(size, w.toFloat(), h.toFloat())
+                val target = CustomWidgetRuntime.tapActions(spec, nx, ny, w.toFloat(), h.toFloat(), env)
+                    ?: return true to "nothing handles a tap there (no layer tap, no on.tap, no fetch)"
+                val result = CustomWidgetRuntime.run(spec, target.actions, env, target.locals)
+                if (result.changed) mainHandler.post { store.put(result.spec) }
+                val fetches = result.effects.filter { it.kind == "fetch" }
+                if (fetches.isNotEmpty()) mainHandler.post { fetches.forEach { CustomWidgetRefresher.refreshNow(store, id, it.arg.ifBlank { null }) } }
+                true to buildString {
+                    append("ran: ").append(target.actions.joinToString(" ; "))
+                    append("\nstate: ").append(WidgetScript.toJsonString(result.spec.state).take(1500))
+                    if (result.effects.isNotEmpty()) append("\neffects (not performed in test, except fetch): ").append(result.effects.joinToString { "${it.kind}(${it.arg})" })
+                    if (result.spec.error.isNotEmpty()) append("\nerror: ").append(result.spec.error)
+                }
             }
             "widget-delete" -> {
                 val id = CustomWidgetKeys.sanitizeId(args.firstOrNull().orEmpty())
@@ -760,6 +824,45 @@ class AiHub private constructor(private val app: Context) {
             }
             else -> null
         }
+    }
+
+    private fun sizeArg(raw: String): TileSize? = when (raw.trim().lowercase()) {
+        "small", "s" -> TileSize.SMALL
+        "medium", "m" -> TileSize.MEDIUM
+        "wide", "w", "large" -> TileSize.WIDE
+        else -> null
+    }
+
+    private fun widgetMetro(): Metro {
+        val p = (app as? KrnlApplication)?.startRepository?.state?.value
+        return if (p != null) metroFor(p.accent, p.light, p.appColors, p.rounded) else metroFor("cobalt", false)
+    }
+
+    private fun renderDims(size: TileSize): Pair<Int, Int> {
+        val sw = app.resources.displayMetrics.widthPixels.coerceAtLeast(480)
+        val medium = (sw * 0.43f).toInt()
+        return when (size) {
+            TileSize.SMALL -> (medium * 0.48f).toInt() to (medium * 0.48f).toInt()
+            TileSize.MEDIUM -> medium to medium
+            TileSize.WIDE -> (medium * 2.04f).toInt() to medium
+        }
+    }
+
+    private fun widgetEnv(size: TileSize, w: Float = 1f, h: Float = 1f): WidgetEnv =
+        WidgetEnv(size = size.name.lowercase(), aspect = if (h > 0f) w / h else 1f, accent = WidgetScript.hex(widgetMetro().accent))
+
+    private fun renderWidget(spec: CustomWidgetSpec, size: TileSize): String {
+        val (w, h) = renderDims(size)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val metro = widgetMetro()
+        val fonts = MetroFonts(app)
+        val canvas = Canvas(bmp)
+        CustomWidgetRenderer.draw(app, canvas, spec, w.toFloat(), h.toFloat(), metro, fonts, System.currentTimeMillis(), size)
+        if (metro.rounded) canvas.bakeCorners(w.toFloat(), h.toFloat(), fonts.dp(CORNER_DP), metro.bg)
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        bmp.recycle()
+        return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
     private fun executeCommandSync(cmd: String, args: List<String>, who: String): Pair<Boolean, String> = synchronized(controlLock) {
@@ -781,7 +884,7 @@ class AiHub private constructor(private val app: Context) {
     internal fun onCommand(id: String, cmd: String, args: List<String>, who: String) {
         control.execute {
             handleWidgetCommand(cmd, args, who)?.let { (ok, text) ->
-                reply(id, ok, text)
+                if (cmd == "widget-render" && ok) Termux.script(app, "lumo-put", listOf(id, "shot"), stdin = text) else reply(id, ok, text)
                 return@execute
             }
             val service = PhoneControlService.instance
@@ -891,8 +994,10 @@ class AiHub private constructor(private val app: Context) {
         file("\$L/claude.jq", "claude.jq")
         file("\$L/agy.jq", "agy.jq")
         file("\$HOME/lumo/PHONE.md", "PHONE.md")
-        file("\$HOME/lumo/.agents/skills/lumo-widget/SKILL.md", "lumo-widget.SKILL.md")
-        sb.append("ln -sf ../../.agents/skills/lumo-widget/SKILL.md \"\$HOME/lumo/.claude/skills/lumo-widget/SKILL.md\"\n")
+        for (part in listOf("SKILL", "REFERENCE", "EXAMPLES")) {
+            file("\$HOME/lumo/.agents/skills/lumo-widget/$part.md", "lumo-widget.$part.md")
+            sb.append("ln -sf ../../../.agents/skills/lumo-widget/$part.md \"\$HOME/lumo/.claude/skills/lumo-widget/$part.md\"\n")
+        }
         sb.append("chmod 700 \"\$L\"/bin/*\n")
         sb.append("printf '%s' '").append(token).append("' > \"\$L/token\"\n")
         sb.append("ln -sf PHONE.md \"\$HOME/lumo/AGENTS.md\"\nln -sf PHONE.md \"\$HOME/lumo/GEMINI.md\"\n")
@@ -915,7 +1020,7 @@ class AiHub private constructor(private val app: Context) {
         const val EXTRA_THREAD = "thread"
         private const val OFF = "phone control is off. Tell the user to turn on Lumo phone control (Lumo settings, ai mode)."
         private val BIN_FILES = listOf("lumo", "lumo-put", "lumo-run", "lumo-stop", "lumo-install", "lumo-status", "lumo-login")
-        private const val WIDGET_MAKER_PROMPT = "[WIDGET MAKER MODE] Use the lumo-widget skill (.agents/skills/lumo-widget/SKILL.md) to design or update the requested widget and save it with lumo widget-save."
+        private const val WIDGET_MAKER_PROMPT = "[WIDGET MAKER MODE] Use the lumo-widget skill (.agents/skills/lumo-widget/SKILL.md, then REFERENCE.md and EXAMPLES.md beside it) to build or update the requested widget. Save with lumo widget-save, then check it with lumo widget-render before replying."
 
         private const val K_TOKEN = "token"
         private const val K_PUSHED = "pushed"

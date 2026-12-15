@@ -1,9 +1,11 @@
 A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
 
 ### New in this version
-- **Live API auto-refresh for custom widgets:** widgets can now fetch any HTTPS JSON API directly inside Lumo (auto-refreshing on schedule or on tap — zero AI calls, zero Termux needed) with dot-path mapping, `=pct`/`=diff` expressions, and live sparklines/bar charts (`seriesVar`).
-- **Edit any widget with AI:** long-press any AI widget on Start or in **widgets** → **edit with ai** to modify its design, layout, or data source in place.
-- **Cleaner Widget Maker UX:** always opens a fresh conversation when switching to Widget Maker, with no clutter or starter suggestions.
+- **Widgets can now do anything:** AI-made widgets run on a small built-in widget engine with state, expressions, tap areas, repeating rows, timers and live web data. Checklists, timers, switchers across several stocks, coins or cities, habit trackers, charts and clocks all come from one design, not a fixed set of widget types.
+- **No AI after creation:** taps, timers and live data refreshes all run on the phone. AI is only used when you make a widget or choose **edit with ai**.
+- **Tap anywhere on a widget:** each part of a widget can respond to its own taps, in the preview card in chat and on Start.
+- **Agents check their work:** Claude Code and Antigravity get a step-by-step widget skill. They can draw a widget to an image and simulate taps before showing it to you.
+- Widgets made with earlier versions are upgraded automatically.
 
 ### Which APK to download
 - **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).
@@ -20,4 +22,4 @@ A tiny Windows Phone style launcher for Android — now also available as a stan
 - Dark and light themes, 21 accent colours and rounded corners.
 - Optional AI mode: command-line agents running in Termux can read the screen, tap, type and scroll for you. Set it up from settings.
 
-Needs Android 8.0 or newer. Lumo only goes online to check GitHub for its own updates, and updates itself from settings.
+Needs Android 8.0 or newer. Lumo only goes online to check GitHub for its own updates and to load data for widgets you made that use it. It updates itself from settings.

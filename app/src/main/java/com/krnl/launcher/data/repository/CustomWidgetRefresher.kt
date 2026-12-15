@@ -2,8 +2,9 @@ package com.krnl.launcher.data.repository
 
 import android.os.Handler
 import android.os.Looper
-import com.krnl.launcher.domain.CustomWidgetCodec
-import com.krnl.launcher.domain.CustomWidgetSpec
+import com.krnl.launcher.domain.CustomWidgetRuntime
+import com.krnl.launcher.domain.WidgetEnv
+import com.krnl.launcher.domain.WidgetFetch
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -22,70 +23,86 @@ object CustomWidgetRefresher {
         val now = System.currentTimeMillis()
         for (w in store.list()) {
             if (w.tileKey !in pinnedKeys) continue
-            if (w.dataUrl.isEmpty() || w.dataMap.isEmpty()) continue
-            val intervalMs = if (w.refreshMins > 0) w.refreshMins * 60_000L else continue
-            if (w.lastFetchMs == 0L || now - w.lastFetchMs >= intervalMs) {
-                refreshNow(store, w.id)
+            for (f in CustomWidgetRuntime.dueFetches(w, now)) refreshOne(store, w.id, f, null)
+        }
+    }
+
+    fun refreshNow(store: CustomWidgetStore, id: String, name: String? = null, onDone: ((Boolean) -> Unit)? = null) {
+        val spec = store.get(id)
+        val targets = spec?.fetch?.filter { name.isNullOrBlank() || it.name == name }.orEmpty()
+        if (targets.isEmpty()) {
+            if (onDone != null) main.post { onDone(false) }
+            return
+        }
+        var pending = targets.size
+        var anyOk = false
+        for (f in targets) {
+            refreshOne(store, id, f) { ok ->
+                anyOk = anyOk || ok
+                pending--
+                if (pending == 0) onDone?.invoke(anyOk)
             }
         }
     }
 
-    fun refreshNow(store: CustomWidgetStore, id: String, onDone: ((Boolean) -> Unit)? = null) {
+    private fun refreshOne(store: CustomWidgetStore, id: String, f: WidgetFetch, onDone: ((Boolean) -> Unit)?) {
         val spec = store.get(id)
-        if (spec == null || !spec.dataUrl.startsWith("https://", ignoreCase = true) || spec.dataMap.isEmpty()) {
-            if (onDone != null) main.post { onDone(false) }
-            return
-        }
-        if (!inFlight.add(id)) {
+        val url = spec?.let { CustomWidgetRuntime.resolveUrl(it, f, WidgetEnv()) }
+        val key = "$id/${f.name}/$url"
+        if (spec == null || url == null || !inFlight.add(key)) {
+            if (spec != null && url == null) {
+                store.put(spec.copy(error = "fetch '${f.name}': url must resolve to https://", fetchedAt = spec.fetchedAt + (f.name to System.currentTimeMillis()), rev = spec.rev + 1))
+            }
             if (onDone != null) main.post { onDone(false) }
             return
         }
         pool.execute {
-            val ok = try {
-                val body = fetchHttps(spec.dataUrl)
+            val result = runCatching { fetchHttps(url, f.headers) }
+            main.post {
+                inFlight.remove(key)
                 val latest = store.get(id)
-                val updated = if (body != null && latest != null) {
-                    CustomWidgetCodec.applyFetchedJson(latest, body)
-                } else {
-                    null
-                }
-                if (updated != null) {
-                    main.post { store.updateFetched(updated) }
-                    true
-                } else {
+                val env = WidgetEnv()
+                val ok = if (latest == null || CustomWidgetRuntime.resolveUrl(latest, f, env) != url) {
                     false
+                } else {
+                    val body = result.getOrNull()
+                    if (body?.first in 200..299 && body?.second != null) {
+                        store.put(CustomWidgetRuntime.applyFetch(latest, f, body!!.second!!, env).spec)
+                        true
+                    } else {
+                        val why = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: "HTTP ${body?.first}"
+                        store.put(latest.copy(error = "fetch '${f.name}' failed: $why", fetchedAt = latest.fetchedAt + (f.name to env.nowMs), rev = latest.rev + 1))
+                        false
+                    }
                 }
-            } catch (_: Throwable) {
-                false
-            } finally {
-                inFlight.remove(id)
+                onDone?.invoke(ok)
             }
-            if (onDone != null) main.post { onDone(ok) }
         }
     }
 
-    private fun fetchHttps(urlStr: String): String? {
-        val conn = (URL(urlStr).openConnection() as? HttpURLConnection) ?: return null
+    private fun fetchHttps(urlStr: String, headers: Map<String, String>): Pair<Int, String?> {
+        val conn = URL(urlStr).openConnection() as HttpURLConnection
         return try {
             conn.requestMethod = "GET"
             conn.connectTimeout = 8_000
-            conn.readTimeout = 8_000
+            conn.readTimeout = 10_000
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android 15; Mobile) Lumo/1.0")
-            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile) Lumo/1.0")
+            conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+            for ((k, v) in headers) conn.setRequestProperty(k, v)
             val code = conn.responseCode
-            if (code !in 200..299) return null
-            val inp = conn.inputStream ?: return null
-            val out = ByteArrayOutputStream(4096)
-            val buf = ByteArray(4096)
+            if (code !in 200..299) return code to null
+            val inp = conn.inputStream ?: return code to null
+            val out = ByteArrayOutputStream(8192)
+            val buf = ByteArray(8192)
             var total = 0
-            while (total < 262_144) {
+            while (total < 524_288) {
                 val n = inp.read(buf)
                 if (n < 0) break
                 out.write(buf, 0, n)
                 total += n
             }
-            out.toString("UTF-8")
+            code to out.toString("UTF-8")
         } finally {
             conn.disconnect()
         }

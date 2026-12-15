@@ -32,6 +32,7 @@ import com.krnl.launcher.ai.AiChatActivity
 import com.krnl.launcher.ai.AiHub
 import com.krnl.launcher.ai.Termux
 import com.krnl.launcher.data.model.AppEntry
+import com.krnl.launcher.data.repository.CustomWidgetHost
 import com.krnl.launcher.data.repository.CustomWidgetRefresher
 import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.detox.DetoxHub
@@ -40,6 +41,7 @@ import com.krnl.launcher.domain.DetoxLogic
 import com.krnl.launcher.data.repository.ReminderRepository
 import com.krnl.launcher.data.repository.WidgetData
 import com.krnl.launcher.domain.Reminder
+import com.krnl.launcher.domain.StartTile
 import com.krnl.launcher.domain.WidgetKind
 import com.krnl.launcher.domain.WriteNote
 import com.krnl.launcher.ui.StartController
@@ -48,6 +50,7 @@ import com.krnl.launcher.ui.lumia.AiSetupView
 import com.krnl.launcher.ui.lumia.AppListView
 import com.krnl.launcher.ui.lumia.CoachStep
 import com.krnl.launcher.ui.lumia.CoachView
+import com.krnl.launcher.ui.lumia.CustomWidgetRenderer
 import com.krnl.launcher.ui.lumia.DetoxOverlayView
 import com.krnl.launcher.ui.lumia.DetoxRippleView
 import com.krnl.launcher.ui.lumia.LumoPerms
@@ -191,12 +194,16 @@ class MainActivity : Activity() {
                         WidgetKind.REMINDERS -> openReminders(editor = false)
                         WidgetKind.ASSISTANT -> if (hub.state.value.anyReady) openChat(hub.lastAgent) else openAiSetup()
                         WidgetKind.DETOX -> openDetox()
-                        null -> if (CustomWidgetKeys.isCustom(tile.key)) handleCustomWidgetTap(tile.key)
+                        null -> Unit
                         else -> ctrl.widgetTap(kind)
                     }
                 } else {
                     ctrl.launch(app)
                 }
+            }
+            onCustomTap = { tile, nx, ny, w, h ->
+                if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
+                handleCustomWidgetTap(tile, nx, ny, w, h)
             }
             onTorchLevel = { level ->
                 if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
@@ -390,6 +397,7 @@ class MainActivity : Activity() {
         unsubs += customStore.widgets.observe { list ->
             startView.setCustomWidgets(list)
             widgetsOverlay?.updateData(uiState.pinned, list)
+            syncCustomTick()
         }
         when (intent?.action) {
             ReminderRepository.ACTION_OPEN -> mainHandler.post { openReminders(editor = false) }
@@ -676,50 +684,44 @@ class MainActivity : Activity() {
         syncPagerScrollEnabled()
     }
 
-    private fun handleCustomWidgetTap(key: String) {
-        val store = CustomWidgetStore.get(this)
-        val spec = store.getByKey(key) ?: return
-        val act = spec.onTap.trim()
-        if (act.isEmpty()) {
-            if (spec.dataUrl.isNotEmpty() && spec.dataMap.isNotEmpty()) {
-                CustomWidgetRefresher.refreshNow(store, spec.id) { ok ->
-                    if (ok) showToast("updated ${spec.title}")
-                }
-            }
-            return
-        }
-        if (store.applyTap(spec.id) != null) return
-        when {
-            act.equals("refresh", ignoreCase = true) -> {
-                CustomWidgetRefresher.refreshNow(store, spec.id) { ok ->
-                    showToast(if (ok) "updated ${spec.title}" else "couldn't refresh")
-                }
-            }
-            act.startsWith("open:", ignoreCase = true) -> {
-                val query = act.substringAfter(':').trim()
-                val match = allApps().firstOrNull {
-                    it.packageName.equals(query, ignoreCase = true) ||
-                        it.label.equals(query, ignoreCase = true) ||
-                        it.label.contains(query, ignoreCase = true)
-                }
-                if (match != null) ctrl.launch(match) else showToast("app not found")
-            }
-            act.startsWith("url:", ignoreCase = true) -> {
-                val uri = act.substringAfter(':').trim()
-                runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.onFailure { showToast("can't open link") }
-            }
-            act.startsWith("prompt:", ignoreCase = true) -> {
-                val prompt = act.substringAfter(':').trim()
-                if (hub.state.value.anyReady && prompt.isNotEmpty()) {
-                    AiChatActivity.launch(this, hub.lastAgent)
-                    hub.send(hub.lastAgent, prompt)
-                } else {
-                    openAiSetup()
-                }
+    private val widgetUi = object : CustomWidgetHost.Ui {
+        override fun toast(msg: String) = showToast(msg)
+        override fun prompt(text: String) {
+            if (hub.state.value.anyReady) {
+                AiChatActivity.launch(this@MainActivity, hub.lastAgent)
+                hub.send(hub.lastAgent, text)
+            } else {
+                openAiSetup()
             }
         }
+        override fun launch(query: String): Boolean {
+            val match = allApps().firstOrNull { it.packageName.equals(query, ignoreCase = true) || it.label.equals(query, ignoreCase = true) }
+                ?: allApps().firstOrNull { it.label.contains(query, ignoreCase = true) }
+                ?: return false
+            ctrl.launch(match)
+            return true
+        }
+    }
+
+    private fun handleCustomWidgetTap(tile: StartTile, nx: Float, ny: Float, w: Float, h: Float) {
+        val id = CustomWidgetKeys.idOf(tile.key) ?: return
+        val env = CustomWidgetRenderer.env(this, metro, w, h, tile.size)
+        CustomWidgetHost.tap(this, CustomWidgetStore.get(this), id, nx, ny, env, w, h, widgetUi)
+    }
+
+    private val customTick = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            val store = CustomWidgetStore.get(this@MainActivity)
+            if (!CustomWidgetHost.hasTickers(store, uiState.pinned)) return
+            CustomWidgetHost.tickDue(this@MainActivity, store, uiState.pinned, widgetUi)
+            mainHandler.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L)
+        }
+    }
+
+    private fun syncCustomTick() {
+        mainHandler.removeCallbacks(customTick)
+        if (resumed && CustomWidgetHost.hasTickers(CustomWidgetStore.get(this), uiState.pinned)) mainHandler.post(customTick)
     }
 
     private fun openWidgets() {
@@ -744,7 +746,8 @@ class MainActivity : Activity() {
                     closeWidgets()
                     startView.revealBottom()
                     if (pager.currentPage != 0) pager.setPage(0, animate = true)
-                    if (spec.dataUrl.isNotEmpty()) CustomWidgetRefresher.refreshNow(customStore, spec.id)
+                    if (spec.fetch.isNotEmpty()) CustomWidgetRefresher.refreshNow(customStore, spec.id)
+                    syncCustomTick()
                 }
             },
             onEditCustom = { spec ->
@@ -1548,6 +1551,7 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(prewarmAppList, 450L)
         if (aiSetupOverlay != null) hub.refresh()
         CustomWidgetRefresher.refreshDue(CustomWidgetStore.get(this), uiState.pinned)
+        syncCustomTick()
         detox.refreshClock()
         welcomeOverlay?.refreshPerms()
         permissionsOverlay?.refreshPerms()
@@ -1561,6 +1565,8 @@ class MainActivity : Activity() {
         startView.setResumed(false)
         mainHandler.removeCallbacks(widgetRefreshTick)
         mainHandler.removeCallbacks(prewarmAppList)
+        mainHandler.removeCallbacks(customTick)
+        CustomWidgetStore.peek()?.flush()
         super.onPause()
     }
 
