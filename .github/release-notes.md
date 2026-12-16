@@ -1,12 +1,14 @@
-A tiny Windows Phone style launcher for Android — now also available as a standalone **Lumo AI** app if you just want AI Mode without changing your launcher.
+A tiny Windows Phone style launcher for Android, plus **Lumo AI**, a separate app that lets AI agents use your phone.
 
 ### New in this version
-- **Fixed custom AI widgets drawing blank on Start:** `StartView.drawTile` no longer skips custom widget tiles (`cw:*`), so pinned AI widgets actually render on your Start screen.
-- Includes all `v1.0.18`–`v1.0.19` general local widget engine and Updates screen fixes.
+- **AI mode moved out of the launcher.** Lumo is now just the launcher: no ai mode setting, no assistant tile, no AI chat and no Termux connection. AI mode lives only in the standalone **Lumo AI** app, which works with any launcher.
+- **AI widgets removed.** The widget maker and custom AI tiles are gone from both apps. Built-in widgets are unchanged.
+- The launcher's accessibility service is now called **Lumo detox** and is only used for detox.
+- Lumo AI no longer keeps chat history or Termux setup from the launcher, so set it up once in the new app.
 
 ### Which APK to download
-- **`lumo-*.apk`** — Full Lumo launcher (Start screen, live tiles, app list, widgets, and built-in AI Mode).
-- **`standalone-lumo-ai-*.apk`** — Standalone Lumo AI app only (works with your existing launcher, no launcher permissions).
+- **`lumo-*.apk`**: the Lumo launcher (Start screen, live tiles, app list, widgets, detox).
+- **`standalone-lumo-ai-*.apk`**: Lumo AI, for agents that use your phone. Works with any launcher.
 
 ### Install
 1. Download `lumo-*.apk` or `standalone-lumo-ai-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.
@@ -17,6 +19,5 @@ A tiny Windows Phone style launcher for Android — now also available as a stan
 - App list with A to Z jump and search.
 - Widgets: clock, calendar, notes, reminders, screen time, now playing, alarm, torch and detox.
 - Dark and light themes, 21 accent colours and rounded corners.
-- Optional AI mode: command-line agents running in Termux can read the screen, tap, type and scroll for you. Set it up from settings.
 
-Needs Android 8.0 or newer. Lumo only goes online to check GitHub for its own updates and to load data for widgets you made that use it. It updates itself from settings.
+Needs Android 8.0 or newer. Lumo only goes online to check GitHub for its own updates. It updates itself from settings.
