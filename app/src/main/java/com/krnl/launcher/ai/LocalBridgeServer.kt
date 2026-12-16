@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
 
 internal class LocalBridgeServer(
     private val tokenProvider: () -> String,
-    private val onCmd: (cmd: String, args: List<String>, who: String) -> Pair<Boolean, String>,
+    private val onCmd: (cmd: String, args: List<String>, who: String, chat: String) -> Pair<Boolean, String>,
     private val onEvent: (chat: String, kind: String, body: String) -> Unit
 ) {
     private val workers: ExecutorService = Executors.newCachedThreadPool()
@@ -82,7 +82,8 @@ internal class LocalBridgeServer(
                     val cmd = headers["x-lumo-cmd"].orEmpty().trim().lowercase()
                     val who = headers["x-lumo-who"].orEmpty().ifBlank { "an agent" }.take(24)
                     val args = if (body.isEmpty()) emptyList() else body.split('\u001f').dropLastWhile { it.isEmpty() }
-                    val (ok, text) = onCmd(cmd, args, who)
+                    val chat = headers["x-lumo-chat"].orEmpty().take(96)
+                    val (ok, text) = onCmd(cmd, args, who, chat)
                     writeResponse(s, if (ok) 200 else 422, text)
                 }
                 else -> writeResponse(s, 404, "not found")

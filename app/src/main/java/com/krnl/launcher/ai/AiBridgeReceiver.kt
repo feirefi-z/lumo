@@ -17,7 +17,8 @@ class AiBridgeReceiver : BroadcastReceiver() {
                 val cmd = intent.getStringExtra("c").orEmpty().trim().lowercase()
                 val args = intent.getStringExtra("a").orEmpty().split('\u001f').dropLastWhile { it.isEmpty() }
                 val who = intent.getStringExtra("who").orEmpty().ifBlank { "an agent" }.take(24)
-                hub.onCommand(id, cmd, args, who)
+                val chat = intent.getStringExtra("chat").orEmpty().take(96)
+                hub.onCommand(id, cmd, args, who, chat)
             }
             ACTION_EVENT, "${context.packageName}.AI_EVENT" -> {
                 val chat = intent.getStringExtra("chat").orEmpty()

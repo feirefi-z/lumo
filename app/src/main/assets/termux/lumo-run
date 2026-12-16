@@ -41,6 +41,7 @@ trap 'stopped=1' TERM INT
 termux-wake-lock >/dev/null 2>&1
 cd "$HOME/lumo" || exit 1
 export LUMO_AGENT="$agent"
+export LUMO_CHAT="$CHAT"
 err="$run/$CHAT.err"
 : > "$err"
 case "$agent" in

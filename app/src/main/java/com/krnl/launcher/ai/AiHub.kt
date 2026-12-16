@@ -264,7 +264,7 @@ class AiHub private constructor(private val app: Context) {
     private val bridge by lazy {
         LocalBridgeServer(
             tokenProvider = { token },
-            onCmd = { cmd, args, who -> executeCommandSync(cmd, args, who) },
+            onCmd = { cmd, args, who, chat -> executeCommandSync(cmd, args, who, chat) },
             onEvent = { chat, kind, body -> mainHandler.post { onEvent(chat, kind, body) } }
         )
     }
@@ -728,7 +728,7 @@ class AiHub private constructor(private val app: Context) {
         if (chatVisible != thread.agent && chatVisible != thread.id) notifyDone(thread)
     }
 
-    private fun handleWidgetCommand(cmd: String, args: List<String>, who: String): Pair<Boolean, String>? {
+    private fun handleWidgetCommand(cmd: String, args: List<String>, who: String, chat: String = ""): Pair<Boolean, String>? {
         val store = CustomWidgetStore.get(app)
         return when (cmd) {
             "widget-save" -> {
@@ -739,15 +739,17 @@ class AiHub private constructor(private val app: Context) {
                 if (check.errors.isNotEmpty()) {
                     return false to "not saved, fix these:\n" + check.errors.joinToString("\n") { "- $it" }
                 }
+                val isNew = store.get(parsed.id) == null
                 val saved = store.save(parsed)
                 mainHandler.post { CustomWidgetHost.onSaved(app, store, saved) }
                 val agent = AGENTS.firstOrNull { it.second == displayName(who) || it.first.equals(who, ignoreCase = true) }?.first
                 mainHandler.post {
                     val s = state.value
-                    val tid = if (agent != null) {
-                        s.threads.firstOrNull { it.agent == agent && it.id in s.running }?.id
-                    } else {
-                        s.running.firstOrNull()
+                    val tid = when {
+                        chat.isNotEmpty() -> chat.takeIf { it in s.running }
+                        !isNew -> null
+                        agent != null -> s.threads.firstOrNull { it.agent == agent && it.id in s.running }?.id
+                        else -> s.running.firstOrNull()
                     }
                     if (tid != null) {
                         openDelta.remove(tid)
@@ -874,8 +876,8 @@ class AiHub private constructor(private val app: Context) {
         return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
-    private fun executeCommandSync(cmd: String, args: List<String>, who: String): Pair<Boolean, String> = synchronized(controlLock) {
-        handleWidgetCommand(cmd, args, who)?.let { return@synchronized it }
+    private fun executeCommandSync(cmd: String, args: List<String>, who: String, chat: String = ""): Pair<Boolean, String> = synchronized(controlLock) {
+        handleWidgetCommand(cmd, args, who, chat)?.let { return@synchronized it }
         val service = PhoneControlService.instance
         if (cmd == "shot") {
             if (service != null) onAction(displayName(who), "taking a screenshot")
@@ -890,9 +892,9 @@ class AiHub private constructor(private val app: Context) {
         service.handle(cmd, args, displayName(who))
     }
 
-    internal fun onCommand(id: String, cmd: String, args: List<String>, who: String) {
+    internal fun onCommand(id: String, cmd: String, args: List<String>, who: String, chat: String = "") {
         control.execute {
-            handleWidgetCommand(cmd, args, who)?.let { (ok, text) ->
+            handleWidgetCommand(cmd, args, who, chat)?.let { (ok, text) ->
                 if (cmd == "widget-render" && ok) Termux.script(app, "lumo-put", listOf(id, "shot"), stdin = text) else reply(id, ok, text)
                 return@execute
             }
