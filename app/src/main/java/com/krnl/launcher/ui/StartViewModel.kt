@@ -4,10 +4,7 @@ import com.krnl.launcher.KrnlApplication
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.repository.PayAction
 import com.krnl.launcher.data.repository.StartPrefs
-import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.data.repository.TileIcon
-import com.krnl.launcher.domain.CustomWidgetKeys
-import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.AppGroups
 import com.krnl.launcher.domain.StartLayout
 import com.krnl.launcher.domain.StartTile
@@ -62,7 +59,7 @@ class StartController(private val krnl: KrnlApplication) {
             val pinned = HashSet<String>(prefs.tiles.size * 2)
             for (t in prefs.tiles) {
                 pinned.add(t.key)
-                if (WidgetKind.isWidget(t.key) || CustomWidgetKeys.isCustom(t.key)) {
+                if (WidgetKind.isWidget(t.key)) {
                     tiles.add(t to null)
                 } else {
                     byKey[t.key]?.let { tiles.add(t to it) }
@@ -115,8 +112,7 @@ class StartController(private val krnl: KrnlApplication) {
     private fun pruneInstalled(list: List<AppEntry>) {
         if (!start.state.value.initialized) return
         val installed = list.mapTo(HashSet()) { it.key }
-        val customStore = CustomWidgetStore.get(krnl)
-        start.updateTiles { StartLayout.prune(it) { k -> k in installed || WidgetKind.of(k) != null || customStore.getByKey(k) != null } }
+        start.updateTiles { StartLayout.prune(it) { k -> k in installed || WidgetKind.of(k) != null } }
     }
 
     fun observeMessages(listener: (String) -> Unit): () -> Unit {
@@ -165,37 +161,6 @@ class StartController(private val krnl: KrnlApplication) {
         return true
     }
 
-    fun toggleCustomWidget(spec: CustomWidgetSpec): Boolean {
-        val key = spec.tileKey
-        if (key in ui.value.pinned) {
-            unpin(key)
-            return false
-        }
-        if (start.state.value.tiles.size >= StartLayout.MAX_TILES) {
-            emitMessage("start is full")
-            return false
-        }
-        start.updateTiles { StartLayout.pin(it, key, spec.size) }
-        return true
-    }
-
-    fun pinCustomWidget(spec: CustomWidgetSpec): Boolean {
-        val key = spec.tileKey
-        if (key in ui.value.pinned) return true
-        if (start.state.value.tiles.size >= StartLayout.MAX_TILES) {
-            emitMessage("start is full")
-            return false
-        }
-        start.updateTiles { StartLayout.pin(it, key, spec.size) }
-        return true
-    }
-
-    fun deleteCustomWidget(id: String) {
-        val key = CustomWidgetKeys.keyFor(id)
-        if (key in ui.value.pinned) unpin(key)
-        CustomWidgetStore.get(krnl).delete(id)
-    }
-
     fun widgetTap(kind: WidgetKind) {
         val w = krnl.widgetRepository
         when (kind) {
@@ -205,7 +170,7 @@ class StartController(private val krnl: KrnlApplication) {
             WidgetKind.ALARM -> w.openAlarms()
             WidgetKind.PAY -> if (!w.pay(PayAction.SCAN)) emitMessage("install a UPI app first")
             WidgetKind.NAV -> w.openNav()
-            WidgetKind.NOTES, WidgetKind.REMINDERS, WidgetKind.ASSISTANT, WidgetKind.DETOX -> Unit
+            WidgetKind.NOTES, WidgetKind.REMINDERS, WidgetKind.DETOX -> Unit
         }
     }
 

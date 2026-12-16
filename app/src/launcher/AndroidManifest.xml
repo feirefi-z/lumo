@@ -35,18 +35,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name="com.krnl.launcher.ai.AiChatActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
-            android:excludeFromRecents="false"
-            android:exported="false"
-            android:hardwareAccelerated="false"
-            android:label="Lumo AI"
-            android:launchMode="singleTask"
-            android:resizeableActivity="true"
-            android:taskAffinity="com.krnl.launcher.ai"
-            android:windowSoftInputMode="adjustResize" />
-
         <receiver
             android:name="com.krnl.launcher.data.repository.ReminderReceiver"
             android:exported="false">

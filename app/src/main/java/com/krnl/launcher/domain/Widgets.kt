@@ -9,7 +9,6 @@ enum class WidgetKind(val key: String, val title: String, val blurb: String, val
     REMINDERS("w:reminders", "reminders", "what's coming up next, tap to add one", TileSize.MEDIUM),
     PAY("w:pay", "pay", "scan any UPI QR code in one tap", TileSize.MEDIUM, available = false),
     NAV("w:nav", "navigation", "turn-by-turn directions from google maps", TileSize.WIDE, available = false),
-    ASSISTANT("w:assistant", "assistant", "chat with claude or antigravity, they can use your phone", TileSize.MEDIUM),
     DETOX("w:detox", "detox", "block reels, shorts and distracting apps", TileSize.MEDIUM);
 
     companion object {

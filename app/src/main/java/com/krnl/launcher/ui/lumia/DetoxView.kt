@@ -321,7 +321,7 @@ class DetoxOverlayView(
 
         val subTv = TextView(context).apply {
             text = when {
-                !state.serviceConnected -> "tap to enable phone control permission"
+                !state.serviceConnected -> "tap to enable detox permission"
                 active -> "blocking selected feeds and apps"
                 else -> "tap to turn on"
             }

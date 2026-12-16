@@ -7,7 +7,6 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
     <application
         android:allowBackup="true"
@@ -16,20 +15,6 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.KrnlLauncher">
-
-        <receiver
-            android:name="com.krnl.launcher.ai.AiBridgeReceiver"
-            android:exported="true"
-            tools:ignore="ExportedReceiver">
-            <intent-filter>
-                <action android:name="${applicationId}.AI_CMD" />
-                <action android:name="${applicationId}.AI_EVENT" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name="com.krnl.launcher.ai.TermuxResultReceiver"
-            android:exported="false" />
 
         <receiver
             android:name="com.krnl.launcher.util.UpdateCompleteReceiver"

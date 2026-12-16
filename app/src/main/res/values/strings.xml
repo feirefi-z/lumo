@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Lumo</string>
-    <string name="control_description">Lets the AI agents you start from Lumo read the screen and tap, type and scroll for you. Lumo asks before anything that sends, pays, deletes or calls. Nothing runs unless you start an agent in Lumo.</string>
-    <string name="control_label">Lumo phone control</string>
+    <string name="control_description">Lets Lumo detox spot short-video feeds like Reels and Shorts in the app on screen and move you out of them. It only acts while detox is on, and nothing leaves your phone.</string>
+    <string name="control_label">Lumo detox</string>
 </resources>

@@ -82,17 +82,17 @@ class ChatHistoryTest {
     }
 
     @Test
-    fun onlyTheLastCardPerWidgetIsKept() {
-        val lines = listOf(
-            ChatLine('u', "make a monitor"),
-            ChatLine('w', "mon"),
-            ChatLine('t', "fixing colours"),
-            ChatLine('w', "mon"),
-            ChatLine('w', "other"),
-            ChatLine('a', "done")
+    fun oldWidgetCardsAreDroppedOnLoad() {
+        val thread = ChatThread(
+            id = "t1",
+            agent = "claude",
+            title = "make a monitor",
+            sessionId = "",
+            model = "",
+            updatedAtMs = 5L,
+            lines = listOf(ChatLine('u', "make a monitor"), ChatLine('w', "mon"), ChatLine('a', "done"))
         )
-        val kept = ChatHistoryCodec.oneCardPerWidget(lines)
-        assertEquals(listOf('u', 't', 'w', 'w', 'a'), kept.map { it.role })
-        assertEquals(listOf("mon", "other"), kept.filter { it.role == 'w' }.map { it.text })
+        val back = ChatHistoryCodec.decodeThreads(ChatHistoryCodec.encodeThreads(listOf(thread)))
+        assertEquals(listOf('u', 'a'), back.single().lines.map { it.role })
     }
 }

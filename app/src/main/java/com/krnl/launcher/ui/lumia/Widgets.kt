@@ -22,7 +22,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.krnl.launcher.data.repository.WidgetData
 import com.krnl.launcher.detox.DetoxHub
-import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.DetoxLogic
 import com.krnl.launcher.domain.DetoxState
 import com.krnl.launcher.domain.ReminderLogic
@@ -48,7 +47,6 @@ fun glyphFor(kind: WidgetKind): Glyph = when (kind) {
     WidgetKind.REMINDERS -> Glyph.BELL
     WidgetKind.PAY -> Glyph.SCAN
     WidgetKind.NAV -> Glyph.NAV
-    WidgetKind.ASSISTANT -> Glyph.MESSAGE
     WidgetKind.DETOX -> Glyph.DETOX
 }
 
@@ -288,7 +286,6 @@ class TileTextDrawer(private val fonts: MetroFonts) {
             WidgetKind.REMINDERS -> drawRemindersFace(context, canvas, size, medium, w, h, data)
             WidgetKind.PAY -> drawPayFace(canvas, size, medium, w, h, data)
             WidgetKind.NAV -> drawNavFace(canvas, size, medium, w, h, data)
-            WidgetKind.ASSISTANT -> drawAssistantFace(canvas, size, medium, w, h)
             WidgetKind.DETOX -> drawDetoxFace(canvas, size, medium, w, h, detoxState ?: DetoxState(), detoxBlend)
         }
         if (size != TileSize.SMALL && kind != WidgetKind.WELLBEING && kind != WidgetKind.PAY && kind != WidgetKind.NAV) {
@@ -443,41 +440,6 @@ class TileTextDrawer(private val fonts: MetroFonts) {
         val bfm = textPaint.fontMetrics
         val sub = "closed · ${DetoxLogic.formatSaved(st.savedMinutesToday())} saved"
         drawEllipsized(canvas, sub, pad, numY + nfm.descent + medium * 0.02f - bfm.ascent, w - pad * 2f)
-    }
-
-    private fun drawAssistantFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float) {
-        val hub = com.krnl.launcher.ai.AiHub.peek()
-        val st = hub?.state?.value
-        val agent = hub?.lastAgent.orEmpty()
-        val thread = st?.latestThread(agent)
-        val running = thread != null && thread.id in st.running
-        val last = thread?.lines?.lastOrNull { it.role == 'a' || it.role == 't' }
-        if (size == TileSize.SMALL || (!running && last == null)) {
-            if (size == TileSize.SMALL) {
-                val gs = w * 0.42f
-                canvas.drawGlyph(Glyph.MESSAGE, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
-            } else {
-                drawCenteredHint(canvas, Glyph.MESSAGE, if (st?.anyReady == true) "ask me anything" else "tap to set up", medium, w, h)
-            }
-            return
-        }
-        val pad = medium * 0.065f
-        textPaint.typeface = fonts.semibold
-        textPaint.textSize = spPx(medium * 0.075f)
-        textPaint.letterSpacing = 0f
-        textPaint.color = WHITE_70
-        val fm = textPaint.fontMetrics
-        val head = if (running) "$agent · working" else agent
-        canvas.drawText(head, pad, pad - fm.ascent, textPaint)
-        textPaint.typeface = fonts.semilight
-        textPaint.textSize = spPx(medium * 0.095f)
-        textPaint.color = Color.WHITE
-        val body = if (running && last?.role != 'a') (last?.text ?: "thinking") else last?.text.orEmpty()
-        val y = pad + (fm.descent - fm.ascent) + medium * 0.03f
-        val capReserve = medium * 0.2f
-        val bfm = textPaint.fontMetrics
-        val lines = ((h - y - capReserve) / (bfm.descent - bfm.ascent)).toInt().coerceIn(1, 4)
-        drawWrapped(canvas, body.replace('\n', ' '), pad, y, w - pad * 2f, lines)
     }
 
     private fun drawCenteredHint(canvas: Canvas, glyph: Glyph, hint: String, medium: Float, w: Float, h: Float) {
@@ -1107,49 +1069,24 @@ class WidgetPickerView(
     private var pinned: Set<String>,
     private val topInsetPx: Int,
     private val bottomInsetPx: Int,
-    private var customWidgets: List<CustomWidgetSpec> = emptyList(),
-    private val onPick: (WidgetKind) -> Unit,
-    private val onPickCustom: (CustomWidgetSpec) -> Unit = {},
-    private val onEditCustom: (CustomWidgetSpec) -> Unit = {},
-    private val onDeleteCustom: (CustomWidgetSpec) -> Unit = {},
-    private val onMakeWithAi: () -> Unit = {}
+    private val onPick: (WidgetKind) -> Unit
 ) : FrameLayout(context) {
 
     private val subViews = HashMap<WidgetKind, TextView>()
-    private val customSubViews = HashMap<String, TextView>()
-    private var menuOverlay: FrameLayout? = null
-    private val scroll = ScrollView(context).apply {
-        isVerticalScrollBarEnabled = false
-        overScrollMode = OVER_SCROLL_NEVER
-    }
+    private val rowsContainer: LinearLayout
 
     init {
         setBackgroundColor(metro.bg)
         isClickable = true
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        render()
-    }
-
-    fun updateData(nextPinned: Set<String>, nextCustom: List<CustomWidgetSpec>) {
-        val customChanged = nextCustom != customWidgets
-        pinned = nextPinned
-        customWidgets = nextCustom
-        if (customChanged) {
-            render()
-        } else {
-            updatePinned(nextPinned)
-        }
-    }
-
-    private fun render() {
-        scroll.removeAllViews()
-        subViews.clear()
-        customSubViews.clear()
         val screenW = resources.displayMetrics.widthPixels
         val side = (screenW * 0.05f).toInt()
         val tile = (screenW * 0.2f).toInt()
 
-        val rowsContainer = LinearLayout(context).apply {
+        val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+        }
+        rowsContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, bottomInsetPx + side * 2)
         }
@@ -1169,101 +1106,6 @@ class WidgetPickerView(
             translationX = -fonts.dp(2f)
             setPadding(0, fonts.dpi(2f), 0, side)
             includeFontPadding = false
-        })
-
-        rowsContainer.addView(TextView(context).apply {
-            text = "AI WIDGETS"
-            typeface = fonts.semibold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(metro.subtle)
-            setPadding(0, 0, 0, fonts.dpi(4f))
-        })
-
-        val makeRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, fonts.dpi(8f), 0, fonts.dpi(10f))
-            isClickable = true
-            attachTilt()
-            setOnClickListener { onMakeWithAi() }
-        }
-        val makeSq = FrameLayout(context).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(metro.accent)
-                if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.75f)
-            }
-        }
-        val plusSz = (tile * 0.42f).toInt()
-        makeSq.addView(GlyphView(context, Glyph.ADD, Color.WHITE, 0.09f), LayoutParams(plusSz, plusSz, Gravity.CENTER))
-        makeRow.addView(makeSq, LinearLayout.LayoutParams(tile, tile))
-        val makeCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(side, 0, 0, 0)
-        }
-        makeCol.addView(TextView(context).apply {
-            text = "make with ai"
-            typeface = fonts.semilight
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            setTextColor(metro.accent)
-            includeFontPadding = false
-        })
-        makeCol.addView(TextView(context).apply {
-            text = "describe any widget and design, ai builds it for start"
-            typeface = fonts.regular
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(metro.subtle)
-            includeFontPadding = false
-        })
-        makeRow.addView(makeCol, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        rowsContainer.addView(makeRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        for (spec in customWidgets) {
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, fonts.dpi(8f), 0, fonts.dpi(8f))
-                isClickable = true
-                isLongClickable = true
-                attachTilt()
-                setOnClickListener { onPickCustom(spec) }
-                setOnLongClickListener {
-                    showCustomMenu(spec)
-                    true
-                }
-            }
-            val preview = CustomWidgetPreviewView(context, fonts, metro, spec)
-            row.addView(preview, LinearLayout.LayoutParams(tile, tile))
-
-            val col = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(side, 0, 0, 0)
-            }
-            col.addView(TextView(context).apply {
-                text = spec.title
-                typeface = fonts.semilight
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-                setTextColor(metro.fg)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                includeFontPadding = false
-            })
-            val sub = TextView(context).apply {
-                typeface = fonts.regular
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                includeFontPadding = false
-            }
-            customSubViews[spec.tileKey] = sub
-            col.addView(sub)
-            row.addView(col, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            rowsContainer.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        }
-
-        rowsContainer.addView(TextView(context).apply {
-            text = "BUILT-IN"
-            typeface = fonts.semibold
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(metro.subtle)
-            setPadding(0, fonts.dpi(18f), 0, fonts.dpi(4f))
         })
 
         for (kind in WidgetKind.offered) {
@@ -1311,18 +1153,12 @@ class WidgetPickerView(
         }
 
         scroll.addView(rowsContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         updatePinned(pinned)
     }
 
     fun updatePinned(next: Set<String>) {
         pinned = next
-        for (spec in customWidgets) {
-            val on = spec.tileKey in pinned
-            customSubViews[spec.tileKey]?.apply {
-                text = if (on) "on start · tap to remove · hold for options" else "${spec.size.name.lowercase()} · tap to add · hold for options"
-                setTextColor(if (on) metro.accent else metro.subtle)
-            }
-        }
         for (kind in WidgetKind.offered) {
             val on = kind.key in pinned
             subViews[kind]?.apply {
@@ -1330,36 +1166,5 @@ class WidgetPickerView(
                 setTextColor(if (on) metro.accent else metro.subtle)
             }
         }
-    }
-
-    private fun showCustomMenu(spec: CustomWidgetSpec) {
-        dismissMenu()
-        val wrap = FrameLayout(context).apply {
-            setBackgroundColor(SCRIM_40)
-            isClickable = true
-            setOnClickListener { dismissMenu() }
-        }
-        val items = listOf(
-            "edit with ai" to {
-                dismissMenu()
-                onEditCustom(spec)
-            },
-            "delete widget" to {
-                dismissMenu()
-                onDeleteCustom(spec)
-            }
-        )
-        val sheet = ContextMenuView(context, fonts, metro, items) { dismissMenu() }
-        wrap.addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-            bottomMargin = bottomInsetPx
-        })
-        menuOverlay = wrap
-        addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-    }
-
-    private fun dismissMenu() {
-        val m = menuOverlay ?: return
-        removeView(m)
-        menuOverlay = null
     }
 }

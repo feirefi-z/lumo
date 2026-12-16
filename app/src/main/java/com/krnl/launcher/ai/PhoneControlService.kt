@@ -27,6 +27,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.krnl.launcher.AppEntryPoints
 import com.krnl.launcher.detox.DetoxHub
 import com.krnl.launcher.domain.DetoxLogic
 import com.krnl.launcher.domain.DetoxMatch
@@ -64,7 +65,7 @@ class PhoneControlService : AccessibilityService() {
         watching = false
         detoxWatchingFeed = false
         applyEventMask()
-        AiHub.get(this).onControlChanged()
+        AppEntryPoints.onControlChanged(this, true)
         DetoxHub.get(this).onServiceChanged(true)
     }
 
@@ -72,7 +73,7 @@ class PhoneControlService : AccessibilityService() {
         main.removeCallbacks(detoxRecheck)
         overlay?.hide(immediate = true)
         instance = null
-        AiHub.peek()?.onControlChanged()
+        AppEntryPoints.onControlChanged(this, false)
         DetoxHub.peek()?.onServiceChanged(false)
         return super.onUnbind(intent)
     }
@@ -81,7 +82,7 @@ class PhoneControlService : AccessibilityService() {
         main.removeCallbacks(detoxRecheck)
         overlay?.hide(immediate = true)
         instance = null
-        AiHub.peek()?.onControlChanged()
+        AppEntryPoints.onControlChanged(this, false)
         DetoxHub.peek()?.onServiceChanged(false)
         super.onDestroy()
     }
@@ -406,12 +407,12 @@ class PhoneControlService : AccessibilityService() {
 
     private fun font(): MetroFonts = fonts ?: MetroFonts(this).also { fonts = it }
 
-    private fun accent(): Int = AiHub.peek()?.accentColor ?: 0xFF1BA1E2.toInt()
+    private fun accent(): Int = AppEntryPoints.controlAccent()
 
     private fun announce(who: String, label: String) {
         val o = overlay ?: ActionOverlay(this, font()).also { overlay = it }
         o.show(who, label, accent())
-        AiHub.peek()?.onAction(who, label)
+        AppEntryPoints.onControlAction(who, label)
     }
 
     private fun ripple(x: Float, y: Float) {
@@ -704,7 +705,7 @@ class PhoneControlService : AccessibilityService() {
     }
 
     private fun riskyLabel(n: AccessibilityNodeInfo, target: AccessibilityNodeInfo?): String? {
-        if (!AiHub.peek().let { it == null || it.askBeforeRisky }) return null
+        if (!AppEntryPoints.askBeforeRisky()) return null
         val candidates = ArrayList<String>(4)
         fun add(x: AccessibilityNodeInfo?) {
             x ?: return

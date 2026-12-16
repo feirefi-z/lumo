@@ -27,7 +27,6 @@ class SettingsOverlayView(
     private val onMoreTiles: (Boolean) -> Unit,
     private val onHaptics: (Boolean) -> Unit,
     private val onAppColors: (Boolean) -> Unit,
-    private val onAiMode: () -> Unit,
     private val detoxLabel: () -> String,
     private val onDetox: () -> Unit,
     private val onRounded: (Boolean) -> Unit,
@@ -186,7 +185,6 @@ class SettingsOverlayView(
         }
 
         addSection(col, "FEATURES")
-        addItem(col, "ai mode", "claude and antigravity on your phone", true) { onAiMode() }
         detoxSub = addItem(col, "detox mode", detoxLabel(), true) { onDetox() }
         if (com.krnl.launcher.domain.WidgetKind.PAY.available) {
             upiSub = addItem(col, "payments app", upiLabel(), true) {

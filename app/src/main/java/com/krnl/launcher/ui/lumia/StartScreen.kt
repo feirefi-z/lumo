@@ -23,7 +23,6 @@ import android.widget.OverScroller
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.repository.TileIcon
 import com.krnl.launcher.data.repository.WidgetData
-import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.LiveFace
 import com.krnl.launcher.domain.LiveTiles
 import com.krnl.launcher.domain.PlacedTile
@@ -95,7 +94,6 @@ class StartView(
 ) : View(context) {
 
     var onTap: ((StartTile, AppEntry?) -> Unit)? = null
-    var onCustomTap: ((StartTile, Float, Float, Float, Float) -> Unit)? = null
     var onMusicAction: ((MusicAction) -> Unit)? = null
     var onSwipeNotes: ((StartTile) -> Unit)? = null
     var onSwipeDetox: (() -> Unit)? = null
@@ -120,8 +118,6 @@ class StartView(
     private var bottomInsetPx: Int = 0
     private var widgetData: WidgetData = WidgetData()
     private var latestNote: WriteNote? = null
-    private var customWidgets: Map<String, CustomWidgetSpec> = emptyMap()
-    private var hasCustomClock: Boolean = false
     private var noteCount: Int = 0
     private var resumed: Boolean = false
     private var hasClockTile: Boolean = false
@@ -238,7 +234,7 @@ class StartView(
 
     private val clockTick = object : Runnable {
         override fun run() {
-            if (!resumed || (!hasClockTile && !hasCustomClock) || !isAttachedToWindow) return
+            if (!resumed || !hasClockTile || !isAttachedToWindow) return
             today = LocalDate.now()
             invalidate()
             val now = System.currentTimeMillis()
@@ -318,7 +314,7 @@ class StartView(
         resumed = active
         today = LocalDate.now()
         mainHandler.removeCallbacks(clockTick)
-        if (active && (hasClockTile || hasCustomClock) && isAttachedToWindow) {
+        if (active && hasClockTile && isAttachedToWindow) {
             mainHandler.post(clockTick)
         }
         updateMusicWaveSchedule()
@@ -334,16 +330,6 @@ class StartView(
         latestNote = note
         noteCount = count
         updateMusicWaveSchedule()
-        invalidate()
-    }
-
-    fun setCustomWidgets(list: List<CustomWidgetSpec>) {
-        customWidgets = list.associateBy { it.tileKey }
-        hasCustomClock = tiles.any { (customWidgets[it.first.key]?.clockSeconds ?: 0) > 0 }
-        mainHandler.removeCallbacks(clockTick)
-        if (resumed && (hasClockTile || hasCustomClock) && isAttachedToWindow) {
-            mainHandler.post(clockTick)
-        }
         invalidate()
     }
 
@@ -386,7 +372,6 @@ class StartView(
         grid = StartLayout.place(nextTiles.map { it.first }, cols)
         clockTileKey = nextTiles.firstOrNull { it.second != null && LiveTiles.faceFor(it.second!!.packageName) == LiveFace.CLOCK }?.first?.key
         hasClockTile = clockTileKey != null
-        hasCustomClock = nextTiles.any { (customWidgets[it.first.key]?.clockSeconds ?: 0) > 0 }
         hasMusicTile = nextTiles.any { it.first.key == WidgetKind.MUSIC.key }
         if (detoxLastActive == null && nextTiles.any { it.first.key == WidgetKind.DETOX.key }) syncDetoxAnim(animate = false)
         hasRemindersTile = nextTiles.any { it.first.key == WidgetKind.REMINDERS.key }
@@ -425,7 +410,7 @@ class StartView(
         syncLayoutPositions(animate = prevGrid.placed.isNotEmpty() && width > 0)
 
         mainHandler.removeCallbacks(clockTick)
-        if (resumed && (hasClockTile || hasCustomClock) && isAttachedToWindow) mainHandler.post(clockTick)
+        if (resumed && hasClockTile && isAttachedToWindow) mainHandler.post(clockTick)
         updateMusicWaveSchedule()
         failedIcons.clear()
         invalidate()
@@ -576,7 +561,7 @@ class StartView(
         if (detoxBlendAnim.step(nowMs)) animating = true
         if (!scroller.isFinished) animating = true
 
-        val wallNowMs = if (hasClockTile || hasRemindersTile || hasCustomClock) System.currentTimeMillis() else 0L
+        val wallNowMs = if (hasClockTile || hasRemindersTile) System.currentTimeMillis() else 0L
         canvas.getClipBounds(clipBoundsRect)
         val viewTop = scrollOffset + clipBoundsRect.top - geo.margin
         val viewBottom = scrollOffset + clipBoundsRect.bottom + geo.margin
@@ -740,7 +725,7 @@ class StartView(
         if (totalAlpha <= 0.005f) return
 
         val app = vis.app
-        if (app == null && vis.widgetKind == null && !customWidgets.containsKey(tile.key)) return
+        if (app == null && vis.widgetKind == null) return
 
         val sc = vis.scale.value
         val useFilter = !vis.tilt.isIdentity
@@ -866,17 +851,6 @@ class StartView(
                     stamp = stamp * 31L + widgetData.payApp.hashCode()
                     stamp = stamp * 31L + widgetData.payLabel.hashCode()
                 }
-                WidgetKind.ASSISTANT -> {
-                    val hub = com.krnl.launcher.ai.AiHub.peek()
-                    val st = hub?.state?.value
-                    val agent = hub?.lastAgent.orEmpty()
-                    val thread = st?.latestThread(agent)
-                    stamp = stamp * 31L + agent.hashCode()
-                    stamp = stamp * 31L + (thread?.id?.hashCode() ?: 0)
-                    stamp = stamp * 31L + (if (thread != null && thread.id in st.running) 1 else 0)
-                    stamp = stamp * 31L + (thread?.lines?.lastOrNull()?.hashCode() ?: 0)
-                    stamp = stamp * 31L + (if (st?.anyReady == true) 1 else 0)
-                }
                 WidgetKind.NAV -> {
                     val nav = widgetData.nav
                     stamp = stamp * 31L + (if (nav.active) 1 else 0)
@@ -893,15 +867,6 @@ class StartView(
                     stamp = stamp * 31L + (ds?.streakDays ?: 0)
                     stamp = stamp * 31L + (detoxBlendAnim.value * 255f).toInt()
                 }
-            }
-        } else if (app == null) {
-            val cw = customWidgets[tile.key]
-            stamp = stamp * 31L + (cw?.stamp() ?: 0L)
-            stamp = stamp * 31L + tile.size.ordinal
-            stamp = stamp * 31L + when (cw?.clockSeconds) {
-                1 -> wallNowMs / 1000L
-                60 -> wallNowMs / 60_000L
-                else -> 0L
             }
         }
 
@@ -977,9 +942,6 @@ class StartView(
                 if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
                 return
             }
-            val custom = customWidgets[tile.key] ?: return
-            CustomWidgetRenderer.draw(context, canvas, custom, w, h, metro, fonts, wallNowMs, tile.size)
-            if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
             return
         }
 
@@ -1303,13 +1265,6 @@ class StartView(
                             else -> PayTap.BALANCE
                         }
                     )
-                } else if (app == null && customWidgets.containsKey(tile.key) && onCustomTap != null) {
-                    val vis = visuals[tile.key]
-                    val tw = geo.span(tile.size.w)
-                    val th = geo.span(tile.size.h)
-                    val lx = if (vis != null) downX - vis.ax.value else tw / 2f
-                    val ly = if (vis != null) downY + scrollOffset - vis.ay.value else th / 2f
-                    onCustomTap?.invoke(tile, (lx / tw).coerceIn(0f, 1f), (ly / th).coerceIn(0f, 1f), tw, th)
                 } else {
                     onTap?.invoke(tile, app)
                 }

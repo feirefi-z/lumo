@@ -26,10 +26,9 @@ if [ -n "$LUMO_PORT" ] && [ "$LUMO_PORT" != "0" ]; then
     -H "X-Lumo-Token: $token" \
     -H "X-Lumo-Cmd: $cmd" \
     -H "X-Lumo-Who: ${LUMO_AGENT:-an agent}" \
-    -H "X-Lumo-Chat: ${LUMO_CHAT:-}" \
     --data-binary @- 2>/dev/null)
   if [ "$code" = "200" ] || [ "$code" = "422" ]; then
-    if { [ "$cmd" = "shot" ] || [ "$cmd" = "widget-render" ]; } && [ "$code" = "200" ]; then
+    if [ "$cmd" = "shot" ] && [ "$code" = "200" ]; then
       shots="$HOME/.lumo/shots"
       mkdir -p "$shots"
       shot_path="$shots/$cmd-$(date +%s)-$$.jpg"
@@ -50,7 +49,7 @@ id="${id/./}"
 inbox="$HOME/.lumo/inbox"
 mkdir -p "$inbox"
 am broadcast -n "$LUMO_PKG/com.krnl.launcher.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_CMD" \
-  --es t "$token" --es id "$id" --es c "$cmd" --es a "$joined" --es who "${LUMO_AGENT:-an agent}" --es chat "${LUMO_CHAT:-}" >/dev/null 2>&1 \
+  --es t "$token" --es id "$id" --es c "$cmd" --es a "$joined" --es who "${LUMO_AGENT:-an agent}" >/dev/null 2>&1 \
   || { echo "lumo: could not reach Lumo" >&2; exit 3; }
 f="$inbox/$id"
 end=$(( SECONDS + limit ))

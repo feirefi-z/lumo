@@ -23,13 +23,4 @@ Act (each prints the new screen afterwards, numbers change after every command)
 Ask the user
   lumo ask "<question>"       shows a yes/no box on the phone and prints yes or no
 
-Custom widgets
-  lumo widget-save '<json>'   save or update a custom Lumo widget (shows live preview in chat)
-  lumo widget-get <id>        print a saved widget's JSON (definition + live state + last error)
-  lumo widget-render <id> [small|medium|wide]   draw the widget to a jpg and print its path
-  lumo widget-tap <id> [x y] [size]             simulate a tap at x,y (0..1) and print the new state
-  lumo widget-list            list saved custom widgets
-  lumo widget-pin <id>        pin a custom widget to the Start screen
-  lumo widget-delete <id>     delete a custom widget
-
 Exit codes: 0 ok, 1 Lumo refused or the item was not found, 3-4 Lumo not reachable.
