@@ -80,4 +80,19 @@ class ChatHistoryTest {
         assertEquals("gemini 2.5 pro", parsed[1].label)
         assertEquals("gemini-2.5-flash", parsed[2].id)
     }
+
+    @Test
+    fun onlyTheLastCardPerWidgetIsKept() {
+        val lines = listOf(
+            ChatLine('u', "make a monitor"),
+            ChatLine('w', "mon"),
+            ChatLine('t', "fixing colours"),
+            ChatLine('w', "mon"),
+            ChatLine('w', "other"),
+            ChatLine('a', "done")
+        )
+        val kept = ChatHistoryCodec.oneCardPerWidget(lines)
+        assertEquals(listOf('u', 't', 'w', 'w', 'a'), kept.map { it.role })
+        assertEquals(listOf("mon", "other"), kept.filter { it.role == 'w' }.map { it.text })
+    }
 }

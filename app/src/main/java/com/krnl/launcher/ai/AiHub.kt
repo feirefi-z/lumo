@@ -133,6 +133,13 @@ object ChatHistoryCodec {
         return if (kept.size <= max) kept else kept.takeLast(max)
     }
 
+    fun oneCardPerWidget(lines: List<ChatLine>): List<ChatLine> {
+        val lastAt = HashMap<String, Int>()
+        lines.forEachIndexed { i, l -> if (l.role == 'w') lastAt[l.text] = i }
+        if (lastAt.size == lines.count { it.role == 'w' }) return lines
+        return lines.filterIndexed { i, l -> l.role != 'w' || lastAt[l.text] == i }
+    }
+
     fun titleFrom(firstMessage: String): String {
         val clean = firstMessage.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
         return if (clean.length > 52) clean.take(51).trimEnd() + "…" else clean.ifBlank { "new chat" }
@@ -185,7 +192,7 @@ object ChatHistoryCodec {
                     sessionId = p[3],
                     model = p[4],
                     updatedAtMs = p[5].toLongOrNull() ?: 0L,
-                    lines = trimLines(lines)
+                    lines = trimLines(oneCardPerWidget(lines))
                 )
             )
         }
