@@ -15,9 +15,9 @@ class LocalBridgeServerTest {
         val events = CopyOnWriteArrayList<Triple<String, String, String>>()
         val srv = LocalBridgeServer(
             tokenProvider = { "secret-tok" },
-            onCmd = { cmd, args, who ->
+            onCmd = { cmd, args, who, chat ->
                 if (cmd == "fail") false to "bad arg"
-                else true to "$who:$cmd:${args.joinToString("|")}"
+                else true to "$who:$chat:$cmd:${args.joinToString("|")}"
             },
             onEvent = { c, k, b -> events += Triple(c, k, b) }
         )
@@ -48,11 +48,11 @@ class LocalBridgeServerTest {
         val (okCode, okBody) = post(
             "/cmd",
             "secret-tok",
-            mapOf("X-Lumo-Cmd" to "do", "X-Lumo-Who" to "claude"),
+            mapOf("X-Lumo-Cmd" to "do", "X-Lumo-Who" to "claude", "X-Lumo-Chat" to "t_9"),
             "open youtube\u001ftap-text Search\u001f"
         )
         assertEquals(200, okCode)
-        assertEquals("claude:do:open youtube|tap-text Search", okBody)
+        assertEquals("claude:t_9:do:open youtube|tap-text Search", okBody)
 
         val (errCode, errBody) = post("/cmd", "secret-tok", mapOf("X-Lumo-Cmd" to "fail"), "")
         assertEquals(422, errCode)
