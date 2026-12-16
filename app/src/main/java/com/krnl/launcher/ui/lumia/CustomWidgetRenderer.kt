@@ -23,6 +23,7 @@ import com.krnl.launcher.domain.CustomWidgetRuntime
 import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.LayerProps
 import com.krnl.launcher.domain.TileSize
+import com.krnl.launcher.domain.SystemStats
 import com.krnl.launcher.domain.WidgetEnv
 import com.krnl.launcher.domain.WidgetScript
 import java.util.Locale
@@ -63,6 +64,7 @@ object CustomWidgetRenderer {
     fun sizeName(size: TileSize): String = size.name.lowercase(Locale.ROOT)
 
     fun env(context: Context, metro: Metro, w: Float, h: Float, size: TileSize, nowMs: Long = System.currentTimeMillis()): WidgetEnv {
+        SystemStats.init(context)
         val (bat, charging) = readBattery(context)
         return WidgetEnv(
             nowMs = nowMs,

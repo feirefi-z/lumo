@@ -79,6 +79,20 @@ Built-in names:
 
 Reading `now` or time functions makes Lumo redraw every minute; reading `now.second` or `now.ms` redraws every second.
 
+### Live phone stats: `sys`
+
+`sys` is real data read from the phone by Lumo itself, refreshed every 2 seconds. Reading `sys` makes the tile redraw every second while Start is visible. No Termux script or background loop is needed, so never write one to feed a widget phone stats.
+
+- `sys.ramUsed sys.ramTotal sys.ramFree` bytes, `sys.ramPct` 0..100
+- `sys.swapUsed sys.swapTotal` bytes, `sys.swapPct`
+- `sys.storageUsed sys.storageTotal sys.storageFree` bytes, `sys.storagePct` (internal storage)
+- `sys.uptime` ms since boot (`dur(sys.uptime)` formats it)
+- `sys.cpuTemp sys.gpuTemp sys.skinTemp sys.batteryTemp` °C, `sys.batteryVolt` volts
+- `sys.cpuCount`, `sys.cores` a list of `{mhz, maxMhz, pct}` per core, `sys.cpuFreqPct` the average
+- `sys.load1 sys.load5 sys.load15` load averages
+
+Android does not let apps read real CPU usage. `cores[i].pct` and `cpuFreqPct` are each core's current clock speed against its top speed: call them clock or freq in the widget, never "usage". Any `sys` value can be missing on some phones, so guard with `has(sys, 'cpuTemp')` or `get(sys, 'cpuTemp', 0)`. Bytes to GB: `fixed(sys.ramUsed / 1e9, 1)`. For a history graph, push a reading into state from `on.tick`, e.g. `"tick":3,"on":{"tick":"temps = push(temps, round(get(sys,'cpuTemp',0)), 30)"}`.
+
 ### Functions
 
 Maths:

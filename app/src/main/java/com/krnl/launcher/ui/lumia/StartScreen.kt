@@ -339,7 +339,7 @@ class StartView(
 
     fun setCustomWidgets(list: List<CustomWidgetSpec>) {
         customWidgets = list.associateBy { it.tileKey }
-        hasCustomClock = tiles.any { customWidgets[it.first.key]?.needsClockTick() == true }
+        hasCustomClock = tiles.any { (customWidgets[it.first.key]?.clockSeconds ?: 0) > 0 }
         mainHandler.removeCallbacks(clockTick)
         if (resumed && (hasClockTile || hasCustomClock) && isAttachedToWindow) {
             mainHandler.post(clockTick)
@@ -386,7 +386,7 @@ class StartView(
         grid = StartLayout.place(nextTiles.map { it.first }, cols)
         clockTileKey = nextTiles.firstOrNull { it.second != null && LiveTiles.faceFor(it.second!!.packageName) == LiveFace.CLOCK }?.first?.key
         hasClockTile = clockTileKey != null
-        hasCustomClock = nextTiles.any { customWidgets[it.first.key]?.needsClockTick() == true }
+        hasCustomClock = nextTiles.any { (customWidgets[it.first.key]?.clockSeconds ?: 0) > 0 }
         hasMusicTile = nextTiles.any { it.first.key == WidgetKind.MUSIC.key }
         if (detoxLastActive == null && nextTiles.any { it.first.key == WidgetKind.DETOX.key }) syncDetoxAnim(animate = false)
         hasRemindersTile = nextTiles.any { it.first.key == WidgetKind.REMINDERS.key }
@@ -576,7 +576,7 @@ class StartView(
         if (detoxBlendAnim.step(nowMs)) animating = true
         if (!scroller.isFinished) animating = true
 
-        val wallNowMs = if (hasClockTile || hasRemindersTile) System.currentTimeMillis() else 0L
+        val wallNowMs = if (hasClockTile || hasRemindersTile || hasCustomClock) System.currentTimeMillis() else 0L
         canvas.getClipBounds(clipBoundsRect)
         val viewTop = scrollOffset + clipBoundsRect.top - geo.margin
         val viewBottom = scrollOffset + clipBoundsRect.bottom + geo.margin

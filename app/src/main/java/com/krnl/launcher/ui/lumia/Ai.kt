@@ -609,7 +609,7 @@ class ChatView(
             includeFontPadding = false
             setPadding(fonts.dpi(4f), fonts.dpi(4f), fonts.dpi(8f), fonts.dpi(4f))
             isClickable = true
-            setOnClickListener { setWidgetMakerMode(true, startFresh = true) }
+            setOnClickListener { if (!widgetMaker) setWidgetMakerMode(true, startFresh = true) }
         }
         modeRow.apply {
             setPadding(0, 0, 0, fonts.dpi(8f))
@@ -780,6 +780,10 @@ class ChatView(
         var changed = false
         if (renderedThreadId != thread?.id || rendered.size > lines.size) {
             renderedThreadId = thread?.id
+            if (!widgetMaker && lines.any { it.role == 'w' }) {
+                widgetMaker = true
+                updateModeUi()
+            }
             rendered.clear()
             lineViews.clear()
             messages.removeAllViews()

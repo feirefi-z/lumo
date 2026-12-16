@@ -620,7 +620,7 @@ object CustomWidgetRuntime {
                         WidgetScript.walk(n) { node ->
                             when (node) {
                                 is Node.Ident -> {
-                                    if (node.name == "second") level = 1
+                                    if (node.name == "second" || node.name == "sys") level = 1
                                     else if (node.name in minuteIdents && level == 0) level = 60
                                 }
                                 is Node.Member -> if (node.obj is Node.Ident && (node.obj as Node.Ident).name == "now" && (node.name == "second" || node.name == "ms")) level = 1

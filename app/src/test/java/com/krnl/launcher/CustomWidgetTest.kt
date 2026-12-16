@@ -134,6 +134,7 @@ class CustomWidgetTest {
 
         assertEquals(60, parse("""{"id":"c","title":"c","layers":[{"type":"text","text":"{{time}}"}]}""").clockSeconds)
         assertEquals(0, parse("""{"id":"s","title":"s","layers":[{"type":"text","text":"hello"}]}""").clockSeconds)
+        assertEquals(1, parse("""{"id":"m","title":"m","layers":[{"type":"text","text":"{{fixed(get(sys,'ramPct',0),0)}}%"}]}""").clockSeconds)
     }
 
     @Test

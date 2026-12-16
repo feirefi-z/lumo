@@ -499,6 +499,7 @@ object WidgetScript {
             "aspect" -> e.aspect.toDouble()
             "accent" -> e.accent
             "PI" -> Math.PI
+            "sys" -> SystemStats.snapshot()
             "time" -> {
                 val h12 = e.zoned.hour % 12
                 String.format(Locale.US, "%d:%02d", if (h12 == 0) 12 else h12, e.zoned.minute)

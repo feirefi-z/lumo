@@ -29,6 +29,7 @@ import com.krnl.launcher.data.repository.CustomWidgetStore
 import com.krnl.launcher.domain.CustomWidgetCodec
 import com.krnl.launcher.domain.CustomWidgetKeys
 import com.krnl.launcher.domain.CustomWidgetRuntime
+import com.krnl.launcher.domain.SystemStats
 import com.krnl.launcher.domain.CustomWidgetSpec
 import com.krnl.launcher.domain.TileSize
 import com.krnl.launcher.domain.WidgetEnv
@@ -743,8 +744,7 @@ class AiHub private constructor(private val app: Context) {
                     }
                     if (tid != null) {
                         openDelta.remove(tid)
-                        appendLine(tid, ChatLine('w', saved.id))
-                        saveThreads()
+                        if (showWidgetCard(tid, saved.id)) saveThreads()
                     }
                 }
                 buildString {
@@ -848,8 +848,10 @@ class AiHub private constructor(private val app: Context) {
         }
     }
 
-    private fun widgetEnv(size: TileSize, w: Float = 1f, h: Float = 1f): WidgetEnv =
-        WidgetEnv(size = size.name.lowercase(), aspect = if (h > 0f) w / h else 1f, accent = WidgetScript.hex(widgetMetro().accent))
+    private fun widgetEnv(size: TileSize, w: Float = 1f, h: Float = 1f): WidgetEnv {
+        SystemStats.init(app)
+        return WidgetEnv(size = size.name.lowercase(), aspect = if (h > 0f) w / h else 1f, accent = WidgetScript.hex(widgetMetro().accent))
+    }
 
     private fun renderWidget(spec: CustomWidgetSpec, size: TileSize): String {
         val (w, h) = renderDims(size)
@@ -940,6 +942,18 @@ class AiHub private constructor(private val app: Context) {
                 lines = ChatHistoryCodec.trimLines(list)
             )
         }
+    }
+
+    private fun showWidgetCard(threadId: String, widgetId: String): Boolean {
+        val thread = state.value.thread(threadId) ?: return false
+        val last = thread.lines.lastOrNull()
+        if (last != null && last.role == 'w' && last.text == widgetId) return false
+        val now = System.currentTimeMillis()
+        updateThread(threadId) { t ->
+            val kept = t.lines.filterNot { it.role == 'w' && it.text == widgetId }
+            t.copy(updatedAtMs = now, lines = ChatHistoryCodec.trimLines(kept + ChatLine('w', widgetId)))
+        }
+        return true
     }
 
     private fun updateAgent(id: String, f: (AgentInfo) -> AgentInfo) {
