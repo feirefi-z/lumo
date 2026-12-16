@@ -92,7 +92,7 @@ jobs:
           if [ "${{ steps.targets.outputs.ai }}" = "true" ]; then
             TASKS="$TASKS testAiDebugUnitTest assembleAiRelease"
           fi
-          ./gradlew $TASKS
+          ./gradlew --no-configuration-cache $TASKS
 
       - name: Sign
         env:
