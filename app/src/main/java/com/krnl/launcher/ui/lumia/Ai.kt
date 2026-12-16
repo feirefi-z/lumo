@@ -778,7 +778,9 @@ class ChatView(
 
         val lines = thread?.lines.orEmpty()
         var changed = false
+        var follow = nearBottom()
         if (renderedThreadId != thread?.id || rendered.size > lines.size) {
+            follow = true
             renderedThreadId = thread?.id
             if (!widgetMaker && lines.any { it.role == 'w' }) {
                 widgetMaker = true
@@ -825,7 +827,13 @@ class ChatView(
         sendBtn.visibility = if (running) View.GONE else View.VISIBLE
         field.isEnabled = ready
         newBtn.visibility = if (lines.isNotEmpty()) View.VISIBLE else View.GONE
-        if (changed || force) scrollToEnd()
+        if (force || (changed && follow)) scrollToEnd()
+    }
+
+    private fun nearBottom(): Boolean {
+        val child = scroll.getChildAt(0) ?: return true
+        if (scroll.height <= 0) return true
+        return scroll.scrollY + scroll.height >= child.height - fonts.dpi(96f)
     }
 
     private fun setPulse(on: Boolean) {
@@ -1436,6 +1444,7 @@ class ChatView(
         val targetEdit = editWidgetId
         editWidgetId = null
         hub.send(agent, text, widgetMaker = widgetMaker, editWidgetId = targetEdit)
+        scrollToEnd()
     }
 
     private fun scrollToEnd() {

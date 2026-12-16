@@ -478,6 +478,16 @@ class CustomWidgetPreviewView(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+        if (spec.size == TileSize.WIDE && w < h * 1.5f) {
+            val dh = w / 2f
+            canvas.save()
+            canvas.translate(0f, (h - dh) / 2f)
+            canvas.clipRect(0f, 0f, w, dh)
+            CustomWidgetRenderer.draw(context, canvas, spec, w, dh, metro, fonts, size = TileSize.WIDE)
+            if (metro.rounded) canvas.bakeCorners(w, dh, fonts.dp(CORNER_DP * 0.6f), metro.bg)
+            canvas.restore()
+            return
+        }
         CustomWidgetRenderer.draw(context, canvas, spec, w, h, metro, fonts, size = previewSize(w, h))
         if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
     }
