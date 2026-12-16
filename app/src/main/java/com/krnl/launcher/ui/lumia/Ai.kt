@@ -740,6 +740,8 @@ class ChatView(
                 isClickable = true
                 setOnClickListener {
                     if (agent != id) {
+                        val other = st.activeThread(id)
+                        if (widgetMaker && other != null && other.id !in st.running && other.lines.none { it.role == 'w' }) hub.newChat(id)
                         agent = id
                         onAgent(id)
                         renderedThreadId = null
