@@ -688,8 +688,15 @@ class MainActivity : Activity() {
         override fun toast(msg: String) = showToast(msg)
         override fun prompt(text: String) {
             if (hub.state.value.anyReady) {
-                AiChatActivity.launch(this@MainActivity, hub.lastAgent)
-                hub.send(hub.lastAgent, text)
+                val agent = hub.lastAgent
+                if (hub.state.value.isRunning(agent)) {
+                    showToast("$agent is still busy, try again when it finishes")
+                    AiChatActivity.launch(this@MainActivity, agent)
+                    return
+                }
+                hub.newChat(agent)
+                AiChatActivity.launch(this@MainActivity, agent)
+                hub.send(agent, text)
             } else {
                 openAiSetup()
             }
